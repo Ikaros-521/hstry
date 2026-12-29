@@ -11,7 +11,9 @@
 #                              (glibc 2.36 floor). aarch64 is not cross-compiled
 #                              because aws-lc-sys does not configure for a
 #                              cross C toolchain without extra setup.
-#   macOS   x86_64 / aarch64   natively on a macOS runner
+#   macOS   x86_64 / aarch64   both on one macOS runner, like upstream does;
+#                              macOS runners are scarce and queue for a long
+#                              time, so one job is more reliable than two.
 #   Windows x86_64 / aarch64   NEW: MSVC toolchain on a Windows runner (.zip)
 #
 # Triggers: push a `v*` tag, or run manually with an existing tag name. The
@@ -66,44 +68,18 @@ jobs:
         with:
           ref: ${{ env.RELEASE_TAG }}
 
-      - name: Install build dependencies
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends protobuf-compiler
+      - name: Install protoc
+        run: apt-get update && apt-get install -y --no-install-recommends protobuf-compiler
 
-      - name: Check tag matches workspace version
-        run: |
-          # tr: the Windows checkout has CRLF line endings.
-          workspace_version=$(tr -d '\r' < Cargo.toml | sed -nE 's/^version = "([^"]+)"/\1/p' | head -n1)
-          tag_version="${RELEASE_TAG#v}"
-          tag_version="${tag_version%%-*}"
-          if [ "$tag_version" != "$workspace_version" ]; then
-            echo "::error::tag $RELEASE_TAG implies version $tag_version, but Cargo.toml declares $workspace_version"
-            exit 1
-          fi
-          echo "releasing $workspace_version as $RELEASE_TAG"
+      - uses: ./.github/actions/check-release-tag
 
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
 
-      - name: Build release binaries
-        run: |
-          if ! cargo build --release --locked --workspace --target ${{ matrix.target }} 2>&1 | tee build.log; then
-            echo "## cargo build failed for ${{ matrix.target }}" >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-            tail -n 120 build.log >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-            # The raw log needs a login to read; repeat the key lines as annotations.
-            grep -nE '^error|error\[E[0-9]+\]|failed to run custom build command|linking with|is not installed|not found|No such file|undefined reference|cannot find|CMake' build.log \
-              | head -n 12 | while IFS= read -r line; do
-                line=${line//%/%25}
-                line=${line//'::'/%3A%3A}
-                line=${line//$'\r'/}
-                printf '::error title=cargo build %s::%s\n' '${{ matrix.target }}' "$line"
-              done
-            exit 1
-          fi
+      - uses: ./.github/actions/build-rust
+        with:
+          target: ${{ matrix.target }}
 
       - name: Package
         run: |
@@ -117,9 +93,57 @@ jobs:
           path: dist/release/*
           if-no-files-found: error
 
-  build-native:
+  build-macos:
+    name: Build (macOS x86_64 + arm64)
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+
+      - name: Install protoc
+        run: brew install protobuf
+
+      - uses: ./.github/actions/check-release-tag
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-x86_64-aarch64
+
+      # x86_64 first: it is the cross-compiled one, so if it breaks the job
+      # fails before spending time on the native build.
+      - uses: ./.github/actions/build-rust
+        with:
+          target: x86_64-apple-darwin
+
+      - uses: ./.github/actions/build-rust
+        with:
+          target: aarch64-apple-darwin
+
+      - name: Package
+        run: |
+          mkdir -p dist/release
+          for target in x86_64-apple-darwin aarch64-apple-darwin; do
+            tar -czf "dist/release/hstry-${RELEASE_TAG}-$target.tar.gz" \
+              -C "target/$target/release" hstry hstry-tui hstry-mcp hstry-api
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/release/*
+          if-no-files-found: error
+
+  build-windows:
     name: Build (${{ matrix.target }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: windows-latest
     timeout-minutes: 60
     # Windows ARM64 is cross-compiled and cannot be executed on the x64 runner,
     # so a failure there is reported but never blocks the other targets.
@@ -128,14 +152,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-apple-darwin
-            runner: macos-latest
-          - target: aarch64-apple-darwin
-            runner: macos-latest
           - target: x86_64-pc-windows-msvc
-            runner: windows-latest
           - target: aarch64-pc-windows-msvc
-            runner: windows-latest
             experimental: true
     steps:
       - uses: actions/checkout@v4
@@ -146,49 +164,18 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install protoc (macOS)
-        if: runner.os == 'macOS'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: brew install protobuf
-
-      - name: Install protoc (Windows)
-        if: runner.os == 'Windows'
+      - name: Install protoc
         run: choco install protoc -y --no-progress
 
-      - name: Check tag matches workspace version
-        run: |
-          # tr: the Windows checkout has CRLF line endings.
-          workspace_version=$(tr -d '\r' < Cargo.toml | sed -nE 's/^version = "([^"]+)"/\1/p' | head -n1)
-          tag_version="${RELEASE_TAG#v}"
-          tag_version="${tag_version%%-*}"
-          if [ "$tag_version" != "$workspace_version" ]; then
-            echo "::error::tag $RELEASE_TAG implies version $tag_version, but Cargo.toml declares $workspace_version"
-            exit 1
-          fi
-          echo "releasing $workspace_version as $RELEASE_TAG"
+      - uses: ./.github/actions/check-release-tag
 
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
 
-      - name: Build release binaries
-        run: |
-          if ! cargo build --release --locked --workspace --target ${{ matrix.target }} 2>&1 | tee build.log; then
-            echo "## cargo build failed for ${{ matrix.target }}" >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-            tail -n 120 build.log >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-            # The raw log needs a login to read; repeat the key lines as annotations.
-            grep -nE '^error|error\[E[0-9]+\]|failed to run custom build command|linking with|is not installed|not found|No such file|undefined reference|cannot find|CMake|LNK[0-9]+' build.log \
-              | head -n 12 | while IFS= read -r line; do
-                line=${line//%/%25}
-                line=${line//'::'/%3A%3A}
-                line=${line//$'\r'/}
-                printf '::error title=cargo build %s::%s\n' '${{ matrix.target }}' "$line"
-              done
-            exit 1
-          fi
+      - uses: ./.github/actions/build-rust
+        with:
+          target: ${{ matrix.target }}
 
       # Only the x64 exe can run on the x64 runner. clap handles these flags
       # before any TUI/server initialization, so they exit immediately.
@@ -209,23 +196,7 @@ jobs:
             "./$bin.exe" --help > /dev/null
           done
 
-      # Informational: upstream CI currently skips Windows tests because its
-      # clippy gate fails first, so this is the only runtime check on Windows.
-      - name: Test workspace (Windows x86_64)
-        if: matrix.target == 'x86_64-pc-windows-msvc'
-        continue-on-error: true
-        timeout-minutes: 20
-        run: cargo test --workspace --locked
-
-      - name: Package (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          mkdir -p dist/release
-          tar -czf "dist/release/hstry-${RELEASE_TAG}-${{ matrix.target }}.tar.gz" \
-            -C "target/${{ matrix.target }}/release" hstry hstry-tui hstry-mcp hstry-api
-
-      - name: Package (Windows)
-        if: runner.os == 'Windows'
+      - name: Package
         run: |
           command -v 7z || { echo "::error::7-Zip is required on the runner to build the zip"; exit 1; }
           mkdir -p dist/release
@@ -235,6 +206,15 @@ jobs:
           7z a -tzip "$archive" hstry.exe hstry-tui.exe hstry-mcp.exe hstry-api.exe > /dev/null
           7z l "$archive"
 
+      # Informational: upstream CI currently skips Windows tests because its
+      # clippy gate fails first, so this is the only runtime check on Windows.
+      # Runs after packaging so a hang here cannot cost us the archive.
+      - name: Test workspace (Windows x86_64)
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        continue-on-error: true
+        timeout-minutes: 20
+        run: cargo test --workspace --locked
+
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.target }}
@@ -243,7 +223,7 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    needs: [build-linux, build-native]
+    needs: [build-linux, build-macos, build-windows]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -333,8 +313,9 @@ jobs:
             echo
             echo "| Job | Result |"
             echo "|-----|--------|"
-            echo "| Build (Linux x86_64) | ${{ needs.build-linux.result }} |"
-            echo "| Build (macOS, Windows) | ${{ needs.build-native.result }} |"
+            echo "| Build (Linux x86_64 + arm64) | ${{ needs.build-linux.result }} |"
+            echo "| Build (macOS x86_64 + arm64) | ${{ needs.build-macos.result }} |"
+            echo "| Build (Windows x86_64 + ARM64) | ${{ needs.build-windows.result }} |"
             echo
             echo "Published: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
             echo

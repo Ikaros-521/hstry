@@ -1,0 +1,28 @@
+name: Build release binaries
+description: >-
+  cargo build --release for one target. On failure, repeats the key error
+  lines as workflow annotations and puts the log tail in the step summary,
+  because the raw logs require a login to read.
+inputs:
+  target:
+    description: Rust target triple
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        if ! cargo build --release --locked --workspace --target ${{ inputs.target }} 2>&1 | tee build.log; then
+          echo "## cargo build failed for ${{ inputs.target }}" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 120 build.log >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -nE '^error|error\[E[0-9]+\]|failed to run custom build command|linking with|is not installed|not found|No such file|undefined reference|cannot find|CMake|LNK[0-9]+' build.log \
+            | head -n 12 | while IFS= read -r line; do
+              line=${line//%/%25}
+              line=${line//'::'/%3A%3A}
+              line=${line//$'\r'/}
+              printf '::error title=cargo build %s::%s\n' '${{ inputs.target }}' "$line"
+            done
+          exit 1
+        fi

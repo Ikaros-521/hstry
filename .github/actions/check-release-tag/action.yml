@@ -1,0 +1,19 @@
+name: Check release tag
+description: >-
+  Fail unless the tag's version (v0.6.0-win.1 -> 0.6.0) equals the
+  [workspace.package] version in Cargo.toml. Reads RELEASE_TAG from the
+  workflow environment.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        # tr: the Windows checkout has CRLF line endings.
+        workspace_version=$(tr -d '\r' < Cargo.toml | sed -nE 's/^version = "([^"]+)"/\1/p' | head -n1)
+        tag_version="${RELEASE_TAG#v}"
+        tag_version="${tag_version%%-*}"
+        if [ "$tag_version" != "$workspace_version" ]; then
+          echo "::error::tag $RELEASE_TAG implies version $tag_version, but Cargo.toml declares $workspace_version"
+          exit 1
+        fi
+        echo "Releasing $workspace_version as $RELEASE_TAG"
