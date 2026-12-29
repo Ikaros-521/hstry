@@ -11,9 +11,11 @@
 #                              (glibc 2.36 floor). aarch64 is not cross-compiled
 #                              because aws-lc-sys does not configure for a
 #                              cross C toolchain without extra setup.
-#   macOS   x86_64 / aarch64   both on one macOS runner, like upstream does;
-#                              macOS runners are scarce and queue for a long
-#                              time, so one job is more reliable than two.
+#   macOS   x86_64 / aarch64   each natively on its own runner: the Intel image
+#                              for x86_64, the arm64 image for aarch64. They
+#                              are separate runner pools; the arm64 pool is
+#                              often congested and GitHub cancels a job that
+#                              gets no runner within ~15 minutes.
 #   Windows x86_64 / aarch64   NEW: MSVC toolchain on a Windows runner (.zip)
 #
 # Triggers: push a `v*` tag, or run manually with an existing tag name. The
@@ -24,6 +26,9 @@
 # `.zip` (Windows) with the four binaries at the archive root, plus
 # `checksums.txt`. A failed target does not block the others, but the Windows
 # x86_64 archive must exist for a release to be published.
+#
+# Workflow logs need a login to read, so steps that can fail report the reason
+# through ::error:: annotations, which are public.
 name: Release
 
 on:
@@ -94,9 +99,17 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    name: Build (macOS x86_64 + arm64)
-    runs-on: macos-latest
-    timeout-minutes: 90
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+          - target: aarch64-apple-darwin
+            runner: macos-latest
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
@@ -106,7 +119,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-apple-darwin,aarch64-apple-darwin
+          targets: ${{ matrix.target }}
 
       - name: Install protoc
         run: brew install protobuf
@@ -115,29 +128,21 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: macos-x86_64-aarch64
-
-      # x86_64 first: it is the cross-compiled one, so if it breaks the job
-      # fails before spending time on the native build.
-      - uses: ./.github/actions/build-rust
-        with:
-          target: x86_64-apple-darwin
+          key: ${{ matrix.target }}
 
       - uses: ./.github/actions/build-rust
         with:
-          target: aarch64-apple-darwin
+          target: ${{ matrix.target }}
 
       - name: Package
         run: |
           mkdir -p dist/release
-          for target in x86_64-apple-darwin aarch64-apple-darwin; do
-            tar -czf "dist/release/hstry-${RELEASE_TAG}-$target.tar.gz" \
-              -C "target/$target/release" hstry hstry-tui hstry-mcp hstry-api
-          done
+          tar -czf "dist/release/hstry-${RELEASE_TAG}-${{ matrix.target }}.tar.gz" \
+            -C "target/${{ matrix.target }}/release" hstry hstry-tui hstry-mcp hstry-api
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-macos
+          name: dist-${{ matrix.target }}
           path: dist/release/*
           if-no-files-found: error
 
@@ -178,33 +183,59 @@ jobs:
           target: ${{ matrix.target }}
 
       # Only the x64 exe can run on the x64 runner. clap handles these flags
-      # before any TUI/server initialization, so they exit immediately.
+      # before any TUI/server initialization, so they exit immediately. Every
+      # exit code is recorded; failures also become annotations with the
+      # program's output, since the log itself is not readable without login.
       - name: Smoke test (Windows x86_64)
         if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
         working-directory: target/${{ matrix.target }}/release
         run: |
-          for bin in hstry hstry-tui hstry-mcp hstry-api; do
-            if ! output=$(./"$bin.exe" --version 2>&1); then
-              output=${output//'::'/: }
-              output=${output//%/%25}
-              output=${output//$'\r'/}
-              output=${output//$'\n'/' | '}
-              echo "::error title=smoke test::${bin}.exe --version failed: ${output}"
-              exit 1
-            fi
-            echo "$output"
-            "./$bin.exe" --help > /dev/null
-          done
+          $failed = $false
+          foreach ($bin in "hstry", "hstry-tui", "hstry-mcp", "hstry-api") {
+            foreach ($flag in "--version", "--help") {
+              $out = (& ".\$bin.exe" $flag 2>&1 | Out-String)
+              $code = $LASTEXITCODE
+              $first = @($out -split "`n")[0].Trim()
+              Write-Host "[$bin $flag] exit=$code first-line=$first"
+              if ($code -ne 0) {
+                $msg = ($out -replace "`r", "" -replace "`n", " | " -replace "::", ": ").Trim()
+                if ($msg.Length -gt 400) { $msg = $msg.Substring(0, 400) }
+                Write-Host "::error title=smoke test::$bin.exe $flag exited with $code`: $msg"
+                $failed = $true
+              }
+            }
+          }
+          if ($failed) { exit 1 }
 
       - name: Package
+        shell: pwsh
         run: |
-          command -v 7z || { echo "::error::7-Zip is required on the runner to build the zip"; exit 1; }
-          mkdir -p dist/release
-          archive="$PWD/dist/release/hstry-${RELEASE_TAG}-${{ matrix.target }}.zip"
-          # Pack from inside the output directory so the exes sit at the archive root.
-          cd "target/${{ matrix.target }}/release"
-          7z a -tzip "$archive" hstry.exe hstry-tui.exe hstry-mcp.exe hstry-api.exe > /dev/null
-          7z l "$archive"
+          $ErrorActionPreference = "Stop"
+          try {
+            $target = "${{ matrix.target }}"
+            $binDir = Join-Path $PWD "target" $target "release"
+            $outDir = Join-Path $PWD "dist" "release"
+            New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+            $archive = Join-Path $outDir "hstry-${env:RELEASE_TAG}-$target.zip"
+            $bins = "hstry.exe", "hstry-tui.exe", "hstry-mcp.exe", "hstry-api.exe"
+            foreach ($bin in $bins) {
+              if (-not (Test-Path (Join-Path $binDir $bin))) { throw "missing $binDir\$bin" }
+            }
+            # Files passed individually are stored at the archive root.
+            Compress-Archive -Path ($bins | ForEach-Object { Join-Path $binDir $_ }) -DestinationPath $archive
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+            try {
+              Write-Host "archive: $archive"
+              $zip.Entries | ForEach-Object { Write-Host "  $($_.FullName) ($($_.Length) bytes)" }
+            } finally { $zip.Dispose() }
+          } catch {
+            $msg = ($_ | Out-String) -replace "`r", "" -replace "`n", " | " -replace "::", ": "
+            if ($msg.Length -gt 400) { $msg = $msg.Substring(0, 400) }
+            Write-Host "::error title=package::$msg"
+            exit 1
+          }
 
       # Informational: upstream CI currently skips Windows tests because its
       # clippy gate fails first, so this is the only runtime check on Windows.
