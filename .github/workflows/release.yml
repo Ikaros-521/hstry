@@ -6,8 +6,11 @@
 # and must never write to upstream package repos, so this workflow builds
 # every target itself and publishes only to this fork's GitHub Releases:
 #
-#   Linux   x86_64 / aarch64   in the same rust:1-bookworm image upstream uses
-#                              (glibc 2.36 floor); aarch64 is cross-compiled
+#   Linux   x86_64 / aarch64   each natively (x64 and arm64 runners) inside the
+#                              same rust:1-bookworm image upstream uses
+#                              (glibc 2.36 floor). aarch64 is not cross-compiled
+#                              because aws-lc-sys does not configure for a
+#                              cross C toolchain without extra setup.
 #   macOS   x86_64 / aarch64   natively on a macOS runner
 #   Windows x86_64 / aarch64   NEW: MSVC toolchain on a Windows runner (.zip)
 #
@@ -45,19 +48,19 @@ env:
 jobs:
   build-linux:
     name: Build (${{ matrix.target }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     container:
       image: rust:1-bookworm
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
-    env:
-      # Only consulted by the aarch64 leg; harmless for the native x86_64 build.
-      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-      CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
-      AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+          # arm64 runners are free for public repositories.
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,11 +69,12 @@ jobs:
       - name: Install build dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends protobuf-compiler gcc-aarch64-linux-gnu
+          apt-get install -y --no-install-recommends protobuf-compiler
 
       - name: Check tag matches workspace version
         run: |
-          workspace_version=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n1)
+          # tr: the Windows checkout has CRLF line endings.
+          workspace_version=$(tr -d '\r' < Cargo.toml | sed -nE 's/^version = "([^"]+)"/\1/p' | head -n1)
           tag_version="${RELEASE_TAG#v}"
           tag_version="${tag_version%%-*}"
           if [ "$tag_version" != "$workspace_version" ]; then
@@ -83,10 +87,23 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      - run: rustup target add ${{ matrix.target }}
-
       - name: Build release binaries
-        run: cargo build --release --locked --workspace --target ${{ matrix.target }}
+        run: |
+          if ! cargo build --release --locked --workspace --target ${{ matrix.target }} 2>&1 | tee build.log; then
+            echo "## cargo build failed for ${{ matrix.target }}" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 120 build.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            # The raw log needs a login to read; repeat the key lines as annotations.
+            grep -nE '^error|error\[E[0-9]+\]|failed to run custom build command|linking with|is not installed|not found|No such file|undefined reference|cannot find|CMake' build.log \
+              | head -n 12 | while IFS= read -r line; do
+                line=${line//%/%25}
+                line=${line//'::'/%3A%3A}
+                line=${line//$'\r'/}
+                printf '::error title=cargo build %s::%s\n' '${{ matrix.target }}' "$line"
+              done
+            exit 1
+          fi
 
       - name: Package
         run: |
@@ -141,7 +158,8 @@ jobs:
 
       - name: Check tag matches workspace version
         run: |
-          workspace_version=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n1)
+          # tr: the Windows checkout has CRLF line endings.
+          workspace_version=$(tr -d '\r' < Cargo.toml | sed -nE 's/^version = "([^"]+)"/\1/p' | head -n1)
           tag_version="${RELEASE_TAG#v}"
           tag_version="${tag_version%%-*}"
           if [ "$tag_version" != "$workspace_version" ]; then
@@ -155,7 +173,22 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: Build release binaries
-        run: cargo build --release --locked --workspace --target ${{ matrix.target }}
+        run: |
+          if ! cargo build --release --locked --workspace --target ${{ matrix.target }} 2>&1 | tee build.log; then
+            echo "## cargo build failed for ${{ matrix.target }}" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 120 build.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            # The raw log needs a login to read; repeat the key lines as annotations.
+            grep -nE '^error|error\[E[0-9]+\]|failed to run custom build command|linking with|is not installed|not found|No such file|undefined reference|cannot find|CMake|LNK[0-9]+' build.log \
+              | head -n 12 | while IFS= read -r line; do
+                line=${line//%/%25}
+                line=${line//'::'/%3A%3A}
+                line=${line//$'\r'/}
+                printf '::error title=cargo build %s::%s\n' '${{ matrix.target }}' "$line"
+              done
+            exit 1
+          fi
 
       # Only the x64 exe can run on the x64 runner. clap handles these flags
       # before any TUI/server initialization, so they exit immediately.
@@ -164,7 +197,15 @@ jobs:
         working-directory: target/${{ matrix.target }}/release
         run: |
           for bin in hstry hstry-tui hstry-mcp hstry-api; do
-            "./$bin.exe" --version
+            if ! output=$(./"$bin.exe" --version 2>&1); then
+              output=${output//'::'/: }
+              output=${output//%/%25}
+              output=${output//$'\r'/}
+              output=${output//$'\n'/' | '}
+              echo "::error title=smoke test::${bin}.exe --version failed: ${output}"
+              exit 1
+            fi
+            echo "$output"
             "./$bin.exe" --help > /dev/null
           done
 

@@ -10,7 +10,7 @@ with `byteowlz` organization secrets that forks do not have. `.github/workflows/
 is self-contained instead and publishes **GitHub Releases only** (no Homebrew, AUR,
 Scoop or winget), for these targets:
 
-- `x86_64-unknown-linux-gnu` / `aarch64-unknown-linux-gnu` - built in `rust:1-bookworm` (glibc 2.36 floor), ARM64 cross-compiled
+- `x86_64-unknown-linux-gnu` / `aarch64-unknown-linux-gnu` - built natively (x64 and arm64 runners) in `rust:1-bookworm` (glibc 2.36 floor)
 - `x86_64-apple-darwin` / `aarch64-apple-darwin` - native on a macOS runner
 - `x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc` - Windows, packaged as `.zip` (ARM64 is cross-compiled and non-blocking)
 
