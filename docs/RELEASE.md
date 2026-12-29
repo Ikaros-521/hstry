@@ -2,6 +2,33 @@
 
 This guide covers how to release hstry binaries to GitHub, Homebrew, and AUR.
 
+## Releasing from this fork
+
+This fork does not use the upstream `byteowlz/byt` reusable workflow: it only
+builds Linux and macOS, and it publishes to the upstream Homebrew tap and AUR
+with `byteowlz` organization secrets that forks do not have. `.github/workflows/release.yml`
+is self-contained instead and publishes **GitHub Releases only** (no Homebrew, AUR,
+Scoop or winget), for these targets:
+
+- `x86_64-unknown-linux-gnu` / `aarch64-unknown-linux-gnu` - built in `rust:1-bookworm` (glibc 2.36 floor), ARM64 cross-compiled
+- `x86_64-apple-darwin` / `aarch64-apple-darwin` - native on a macOS runner
+- `x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc` - Windows, packaged as `.zip` (ARM64 is cross-compiled and non-blocking)
+
+To cut a release:
+
+```bash
+git tag v0.6.0-win.1            # version part must equal workspace version in Cargo.toml
+git push origin v0.6.0-win.1
+```
+
+The tag's version (`0.6.0`) is checked against `[workspace.package] version`; a
+suffix such as `-win.1` distinguishes fork releases from upstream tags. The run
+publishes whatever targets succeeded, but refuses to publish without the Windows
+x86_64 archive. Re-running against the same tag uploads with `--clobber`.
+
+Everything below describes the upstream Homebrew/AUR process and is kept for
+reference only.
+
 ## Overview
 
 The release process is automated via GitHub Actions:

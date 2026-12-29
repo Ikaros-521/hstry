@@ -20,7 +20,19 @@ cargo install --path .        # all binaries (CLI, TUI, MCP, API)
 cargo install --path crates/hstry-tui
 ```
 
-Pre-built binaries for Linux (x86_64/ARM64) and macOS (Intel/Apple Silicon) are on the [Releases](https://github.com/byteowlz/hstry/releases) page.
+Pre-built binaries for Windows (x86_64/ARM64), Linux (x86_64/ARM64) and macOS (Intel/Apple Silicon) are on this fork's [Releases](https://github.com/Ikaros-521/hstry/releases) page.
+
+### Windows
+
+Download `hstry-<version>-x86_64-pc-windows-msvc.zip` (or the `aarch64` build on Windows on ARM), extract it and add the folder to `PATH`:
+
+```powershell
+# From the folder that contains the extracted zip
+hstry --version
+hstry quickstart
+```
+
+The zip contains `hstry.exe`, `hstry-tui.exe`, `hstry-mcp.exe` and `hstry-api.exe`. Note that upstream `byteowlz/hstry` ships Linux and macOS binaries only; the Windows builds come from this fork's release workflow. `hstry remote` (SSH sync) additionally needs an OpenSSH client, which Windows 10/11 provides as an optional feature.
 
 ## Quick start
 

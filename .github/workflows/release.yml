@@ -1,4 +1,24 @@
-# Canonical versioned archives, checksums and package-manager publication (ADR-0021).
+# Self-contained release pipeline for this fork (Ikaros-521/hstry).
+#
+# Upstream delegates releases to byteowlz/byt/.github/workflows/release.yml,
+# which only builds Linux and macOS and then pushes to the upstream Homebrew
+# tap and AUR with byteowlz org secrets. This fork has none of those secrets
+# and must never write to upstream package repos, so this workflow builds
+# every target itself and publishes only to this fork's GitHub Releases:
+#
+#   Linux   x86_64 / aarch64   in the same rust:1-bookworm image upstream uses
+#                              (glibc 2.36 floor); aarch64 is cross-compiled
+#   macOS   x86_64 / aarch64   natively on a macOS runner
+#   Windows x86_64 / aarch64   NEW: MSVC toolchain on a Windows runner (.zip)
+#
+# Triggers: push a `v*` tag, or run manually with an existing tag name. The
+# tag's version (e.g. v0.6.0-win.1 -> 0.6.0) must match `[workspace.package]
+# version` in Cargo.toml.
+#
+# Artifacts mirror upstream's layout: `hstry-<tag>-<target>.tar.gz` (Unix) or
+# `.zip` (Windows) with the four binaries at the archive root, plus
+# `checksums.txt`. A failed target does not block the others, but the Windows
+# x86_64 archive must exist for a release to be published.
 name: Release
 
 on:
@@ -7,16 +27,277 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag to release (e.g. v0.5.28)
+        description: Tag to release (e.g. v0.6.0-win.1); must already exist
         required: true
         type: string
 
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
-  release:
+  build-linux:
+    name: Build (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: rust:1-bookworm
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
+    env:
+      # Only consulted by the aarch64 leg; harmless for the native x86_64 build.
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+      CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+      AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends protobuf-compiler gcc-aarch64-linux-gnu
+
+      - name: Check tag matches workspace version
+        run: |
+          workspace_version=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n1)
+          tag_version="${RELEASE_TAG#v}"
+          tag_version="${tag_version%%-*}"
+          if [ "$tag_version" != "$workspace_version" ]; then
+            echo "::error::tag $RELEASE_TAG implies version $tag_version, but Cargo.toml declares $workspace_version"
+            exit 1
+          fi
+          echo "releasing $workspace_version as $RELEASE_TAG"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - run: rustup target add ${{ matrix.target }}
+
+      - name: Build release binaries
+        run: cargo build --release --locked --workspace --target ${{ matrix.target }}
+
+      - name: Package
+        run: |
+          mkdir -p dist/release
+          tar -czf "dist/release/hstry-${RELEASE_TAG}-${{ matrix.target }}.tar.gz" \
+            -C "target/${{ matrix.target }}/release" hstry hstry-tui hstry-mcp hstry-api
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/release/*
+          if-no-files-found: error
+
+  build-native:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    # Windows ARM64 is cross-compiled and cannot be executed on the x64 runner,
+    # so a failure there is reported but never blocks the other targets.
+    continue-on-error: ${{ matrix.experimental || false }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-apple-darwin
+            runner: macos-latest
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+          - target: aarch64-pc-windows-msvc
+            runner: windows-latest
+            experimental: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install protoc (macOS)
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: brew install protobuf
+
+      - name: Install protoc (Windows)
+        if: runner.os == 'Windows'
+        run: choco install protoc -y --no-progress
+
+      - name: Check tag matches workspace version
+        run: |
+          workspace_version=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n1)
+          tag_version="${RELEASE_TAG#v}"
+          tag_version="${tag_version%%-*}"
+          if [ "$tag_version" != "$workspace_version" ]; then
+            echo "::error::tag $RELEASE_TAG implies version $tag_version, but Cargo.toml declares $workspace_version"
+            exit 1
+          fi
+          echo "releasing $workspace_version as $RELEASE_TAG"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build release binaries
+        run: cargo build --release --locked --workspace --target ${{ matrix.target }}
+
+      # Only the x64 exe can run on the x64 runner. clap handles these flags
+      # before any TUI/server initialization, so they exit immediately.
+      - name: Smoke test (Windows x86_64)
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        working-directory: target/${{ matrix.target }}/release
+        run: |
+          for bin in hstry hstry-tui hstry-mcp hstry-api; do
+            "./$bin.exe" --version
+            "./$bin.exe" --help > /dev/null
+          done
+
+      # Informational: upstream CI currently skips Windows tests because its
+      # clippy gate fails first, so this is the only runtime check on Windows.
+      - name: Test workspace (Windows x86_64)
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        continue-on-error: true
+        timeout-minutes: 20
+        run: cargo test --workspace --locked
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist/release
+          tar -czf "dist/release/hstry-${RELEASE_TAG}-${{ matrix.target }}.tar.gz" \
+            -C "target/${{ matrix.target }}/release" hstry hstry-tui hstry-mcp hstry-api
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          command -v 7z || { echo "::error::7-Zip is required on the runner to build the zip"; exit 1; }
+          mkdir -p dist/release
+          archive="$PWD/dist/release/hstry-${RELEASE_TAG}-${{ matrix.target }}.zip"
+          # Pack from inside the output directory so the exes sit at the archive root.
+          cd "target/${{ matrix.target }}/release"
+          7z a -tzip "$archive" hstry.exe hstry-tui.exe hstry-mcp.exe hstry-api.exe > /dev/null
+          7z l "$archive"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/release/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: [build-linux, build-native]
+    if: always()
+    runs-on: ubuntu-latest
     permissions:
       contents: write
-      packages: read
-    uses: byteowlz/byt/.github/workflows/release.yml@main
-    secrets: inherit
-    with:
-      tag: ${{ inputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist/release
+          pattern: dist-*
+          merge-multiple: true
+
+      - name: Verify Windows x86_64 archive is present
+        run: |
+          if [ ! -e "dist/release/hstry-${RELEASE_TAG}-x86_64-pc-windows-msvc.zip" ]; then
+            echo "::error::Windows x86_64 archive is missing; refusing to publish a release without it"
+            ls -la dist/release
+            exit 1
+          fi
+
+      - name: Checksums
+        run: |
+          cd dist/release
+          for archive in hstry-*; do sha256sum "$archive"; done > checksums.txt
+          cat checksums.txt
+
+      - name: Write release notes
+        run: |
+          version="${RELEASE_TAG#v}"
+          version="${version%%-*}"
+          {
+            cat <<EOF
+          ## hstry ${version} (fork build with Windows support)
+
+          Built from [${GITHUB_SHA::7}](https://github.com/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}) of this fork, based on upstream [byteowlz/hstry](https://github.com/byteowlz/hstry) main.
+          Adds Windows builds (MSVC, x86_64 and ARM64) on top of the upstream Linux and macOS targets.
+
+          ### Install (Windows)
+
+          Download \`hstry-${RELEASE_TAG}-x86_64-pc-windows-msvc.zip\` (or the \`aarch64\` one on Windows on ARM),
+          extract it and add the folder to \`PATH\`. It contains \`hstry.exe\`, \`hstry-tui.exe\`, \`hstry-mcp.exe\` and \`hstry-api.exe\`.
+
+          ### Artifacts
+
+          | File | Platform |
+          |------|----------|
+          EOF
+            for archive in dist/release/hstry-*; do
+              file=$(basename "$archive")
+              case "$file" in
+                *x86_64-pc-windows-msvc.zip)   platform="Windows x86_64" ;;
+                *aarch64-pc-windows-msvc.zip)  platform="Windows ARM64" ;;
+                *x86_64-apple-darwin.tar.gz)   platform="macOS Intel" ;;
+                *aarch64-apple-darwin.tar.gz)  platform="macOS Apple Silicon" ;;
+                *x86_64-unknown-linux-gnu.tar.gz)  platform="Linux x86_64 (glibc >= 2.36)" ;;
+                *aarch64-unknown-linux-gnu.tar.gz) platform="Linux ARM64 (glibc >= 2.36)" ;;
+                *) platform="" ;;
+              esac
+              echo "| \`${file}\` | ${platform} |"
+            done
+            cat <<EOF
+
+          Verify with \`sha256sum -c checksums.txt\` (Linux/macOS) or \`Get-FileHash\` (PowerShell).
+
+          ### Not published to package managers
+
+          This fork does not publish Homebrew, AUR, Scoop or winget packages.
+          EOF
+          } > RELEASE_NOTES.md
+          cat RELEASE_NOTES.md
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/release/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" dist/release/* \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_TAG" --notes-file RELEASE_NOTES.md
+          fi
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Release ${RELEASE_TAG}"
+            echo
+            echo "| Job | Result |"
+            echo "|-----|--------|"
+            echo "| Build (Linux x86_64) | ${{ needs.build-linux.result }} |"
+            echo "| Build (macOS, Windows) | ${{ needs.build-native.result }} |"
+            echo
+            echo "Published: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
+            echo
+            echo '```'
+            cat dist/release/checksums.txt 2>/dev/null || echo "(no archives were published)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
