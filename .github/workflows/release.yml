@@ -338,12 +338,32 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if release=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft 2>/dev/null); then
             gh release upload "$RELEASE_TAG" dist/release/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" --notes-file RELEASE_NOTES.md
+            # Deleting a tag turns its release into a draft. gh can still see and
+            # upload to that draft, so publishing it again is up to us.
+            if printf '%s' "$release" | grep -Eq '"isDraft": *true'; then
+              gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+            fi
           else
             gh release create "$RELEASE_TAG" dist/release/* \
               --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_TAG" --notes-file RELEASE_NOTES.md
           fi
+
+      # Reported as an annotation as well, which is readable without a login.
+      - name: Verify the release is public
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          state=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,url,assets \
+            --jq '"\(.url) draft=\(.isDraft) assets=\(.assets | length): \([.assets[].name] | join(", "))"')
+          echo "$state"
+          if echo "$state" | grep -q 'draft=true'; then
+            echo "::error title=release::$RELEASE_TAG is still a draft"
+            exit 1
+          fi
+          echo "::notice title=release::published $RELEASE_TAG: $state"
 
       - name: Summary
         if: always()
