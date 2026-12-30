@@ -11,11 +11,10 @@
 #                              (glibc 2.36 floor). aarch64 is not cross-compiled
 #                              because aws-lc-sys does not configure for a
 #                              cross C toolchain without extra setup.
-#   macOS   x86_64 / aarch64   each natively on its own runner: the Intel image
-#                              for x86_64, the arm64 image for aarch64. They
-#                              are separate runner pools; the arm64 pool is
-#                              often congested and GitHub cancels a job that
-#                              gets no runner within ~15 minutes.
+#   macOS   x86_64 / aarch64   both on one Intel macOS runner (x86_64 native,
+#                              aarch64 cross-compiled). The arm64 runner pools
+#                              are routinely congested and GitHub cancels a
+#                              job that gets no runner within ~15 minutes.
 #   Windows x86_64 / aarch64   NEW: MSVC toolchain on a Windows runner (.zip)
 #
 # Triggers: push a `v*` tag, or run manually with an existing tag name. The
@@ -99,23 +98,14 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    name: Build (${{ matrix.target }})
-    runs-on: ${{ matrix.runner }}
+    name: Build (macOS x86_64 + arm64)
+    # One Intel runner builds both targets: x86_64 natively and aarch64 by
+    # cross-compiling, which Apple's toolchain supports out of the box. The
+    # arm64 pools (macos-latest, macos-15) are so congested that GitHub cancels
+    # a job that gets no runner within ~15 minutes, which lost the macOS
+    # targets of the first release attempts; the Intel pool had runners ready.
+    runs-on: macos-26-intel
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Each label is a separate runner pool. Pick pools by availability:
-          # GitHub cancels a job that gets no runner within ~15 minutes, and
-          # both the macos-latest (=26) arm64 pool and macos-15-intel failed to
-          # hand out a runner for the first release attempt.
-          - target: x86_64-apple-darwin
-            runner: macos-26-intel
-          - target: aarch64-apple-darwin
-            runner: macos-15
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -123,30 +113,45 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
 
+      # Not `brew install protobuf`: Homebrew has no bottle for protobuf on
+      # this image and compiles it (and abseil) from source for 30+ minutes.
       - name: Install protoc
-        run: brew install protobuf
+        run: |
+          curl -fsSL --retry 3 -o protoc.zip \
+            "https://github.com/protocolbuffers/protobuf/releases/download/v37.1/protoc-37.1-osx-universal_binary.zip"
+          unzip -q protoc.zip -d "$RUNNER_TEMP/protoc"
+          echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/protoc/bin/protoc" --version
 
       - uses: ./.github/actions/check-release-tag
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: macos-x86_64-aarch64
+
+      # The cross-compiled target goes first so that if it breaks, the job
+      # fails before spending time on the native build.
+      - uses: ./.github/actions/build-rust
+        with:
+          target: aarch64-apple-darwin
 
       - uses: ./.github/actions/build-rust
         with:
-          target: ${{ matrix.target }}
+          target: x86_64-apple-darwin
 
       - name: Package
         run: |
           mkdir -p dist/release
-          tar -czf "dist/release/hstry-${RELEASE_TAG}-${{ matrix.target }}.tar.gz" \
-            -C "target/${{ matrix.target }}/release" hstry hstry-tui hstry-mcp hstry-api
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            tar -czf "dist/release/hstry-${RELEASE_TAG}-$target.tar.gz" \
+              -C "target/$target/release" hstry hstry-tui hstry-mcp hstry-api
+          done
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-${{ matrix.target }}
+          name: dist-macos
           path: dist/release/*
           if-no-files-found: error
 
