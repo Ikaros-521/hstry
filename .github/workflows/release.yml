@@ -106,10 +106,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Each label is a separate runner pool. Pick pools by availability:
+          # GitHub cancels a job that gets no runner within ~15 minutes, and
+          # both the macos-latest (=26) arm64 pool and macos-15-intel failed to
+          # hand out a runner for the first release attempt.
           - target: x86_64-apple-darwin
-            runner: macos-15-intel
+            runner: macos-26-intel
           - target: aarch64-apple-darwin
-            runner: macos-latest
+            runner: macos-15
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
