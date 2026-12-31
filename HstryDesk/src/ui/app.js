@@ -1,5 +1,6 @@
 import {setupPanels} from './panels.mjs'
 import {preview,highlighter,excerpt} from './preview.mjs'
+import {t,has,setLanguage,getLanguage,htmlLanguage,formatDate as date} from './i18n.mjs'
 const $=s=>document.querySelector(s)
 const names={codex:'Codex',chatgpt:'ChatGPT',gemini:'Gemini'}
 const key=location.hash.slice(1)||sessionStorage.getItem('shiye')
@@ -27,7 +28,8 @@ const icons={
  close:'M6 6l12 12M18 6 6 18',back:'M19 12H5m6-6-6 6 6 6',
  copy:'M9 8h10q2 0 2 2v9q0 2-2 2H9q-2 0-2-2v-9q0-2 2-2ZM4 15q-2 0-2-2V5q0-2 2-2h10q2 0 2 2',
  help:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M9 9a3 3 0 1 1 5 2.2Q12 12 12 14m0 3v.1',
- user:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M5 20a7 6 0 0 1 14 0'
+ user:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M5 20a7 6 0 0 1 14 0',
+ globe:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c2.5 2.5 3.8 5.6 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.6-3.8-9S9.5 5.5 12 3Z'
 }
 function icon(n,cls=''){
  const inner=n==='codex'?'<path fill="#2775e9" stroke="none" d="M6 20C-1 20-2 9 5 8A7.5 7.5 0 0 1 19 9c6 1 6 11-1 11Z"/><path d="m7.5 10 3.3 3-3.3 3m5 0h4" stroke="white" stroke-width="1.9"/>':n==='gemini'?'<path stroke="none" fill="url(#gem)" d="M12 0Q13.6 10.6 24 12 13.7 13.5 12 24 10.3 13.5 0 12 10.4 10.5 12 0Z"/>':n==='chatgpt'?Array.from({length:6},(_,i)=>'<path stroke="#087b67" stroke-width="1.65" transform="rotate('+60*i+' 12 12)" d="M12 8.5 17.1 11.45V16A5.2 5.2 0 0 1 7.3 18.45"/>').join(''):'<path d="'+icons[n]+'"/>'
@@ -42,13 +44,24 @@ const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 let source='',bucket='',project='',star=false,query='',order=false,rows=[],total=0,current=null,state,version=0,readVersion=0,active='',busy=false,timer,toastTimer
 const modal=$('#modal'),input=$('#query'),list=$('#list'),reader=$('#reader')
 const opt=()=>({source,bucket,project,star,query,order})
-const date=(n,full=false)=>n?new Date(n).toLocaleString('zh-CN',full?{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}:{month:'numeric',day:'numeric',year:new Date(n).getFullYear()===new Date().getFullYear()?undefined:'numeric'}):'时间未知'
+// The server renders the stored language into <html lang>; later switches re-apply this in place.
+setLanguage(document.documentElement.lang)
+function applyStatic(){
+ document.documentElement.lang=htmlLanguage()
+ document.title=t('app.title')
+ for(const el of document.querySelectorAll('[data-i18n]'))el.textContent=t(el.dataset.i18n)
+ for(const el of document.querySelectorAll('[data-i18n-title]'))el.title=t(el.dataset.i18nTitle)
+ for(const el of document.querySelectorAll('[data-i18n-aria]'))el.setAttribute('aria-label',t(el.dataset.i18nAria))
+ for(const el of document.querySelectorAll('[data-i18n-placeholder]'))el.placeholder=t(el.dataset.i18nPlaceholder)
+}
+applyStatic()
 async function request(action,args={},file){
  const url='/'+action+(file&&action==='import'?'?source='+args.source+'&zip='+Number(/\.zip$/i.test(file.name)):'')
- const res=await fetch(url,{method:'POST',headers:{'X-Shiye':key,...(args.digest?{'X-Shiye-Digest':args.digest}:{})},body:file||JSON.stringify(args)}).catch(()=>{throw Error('连接已中断，请双击拾页重新打开。')})
+ const res=await fetch(url,{method:'POST',headers:{'X-Shiye':key,...(args.digest?{'X-Shiye-Digest':args.digest}:{})},body:file||JSON.stringify(args)}).catch(()=>{throw Error(t('error.disconnected'))})
  if(res.ok&&['export','backup'].includes(action))return res.blob()
+ if(res.status===404)throw Error(t(windows?'error.staleWin':'error.stale'))
  const json=await res.json()
- if(json.error)throw Error(json.error)
+ if(!res.ok||json.error)throw Error(json.error||t('error.reopen'))
  return json.data
 }
 function toast(message,mode=''){
@@ -59,127 +72,119 @@ function toast(message,mode=''){
 function importNotice(src,message){
  toast(message,'error')
  const node=$('#toast')
- node.insertAdjacentHTML('beforeend','<button data-do="help" data-guide="'+src+'">查看教程</button>')
+ node.insertAdjacentHTML('beforeend','<button data-do="help" data-guide="'+src+'">'+t('process.viewGuide')+'</button>')
  node.querySelector('button').onclick=()=>{node.hidden=true}
 }
-function fail(e){toast(e.message||'操作失败，请重试。','error')}
-const labels={plain:'普通会话',project:'项目会话',aux:'辅助记录'}
+function fail(e){toast(e.message||t('error.action'),'error')}
+const labels=()=>({plain:t('groups.plain'),project:t('groups.project'),aux:t('groups.aux')})
 function nav(){
- const c=state.counts
+ const c=state.counts,l=labels()
  const syncButton=$('aside [data-do=sync]')
- syncButton.innerHTML=icon('sync')+(state.auto?'自动同步中':'同步 Codex')
- syncButton.title=(state.last.codex?'上次同步 '+date(state.last.codex,true)+'。':'')+'点击立即同步'
+ syncButton.querySelector('span').textContent=state.auto?t('nav.autoSyncing'):t('nav.sync')
+ syncButton.title=state.last.codex?t('nav.syncTitle',{date:date(state.last.codex,true)}):t('nav.syncNow')
  const report=$('[data-do=report]')
  report.hidden=!state.syncReport
  report.classList.toggle('warn',!!(state.syncReport?.failed||state.syncReport?.report?.warning))
  const button=(scope,text,logo,count,selected)=>'<button data-do="scope" data-scope="'+scope+'" title="'+esc(text)+'" class="'+(selected?'active':'')+'" aria-pressed="'+selected+'">'+icon(logo)+'<span>'+esc(text)+'</span><small>'+count+'</small></button>'
- $('#folders').innerHTML=button('','全部对话','all',c.allCount,!star&&!source)+button('stars','我的收藏','star',c.stars,star)
+ $('#folders').innerHTML=button('',t('nav.all'),'all',c.allCount,!star&&!source)+button('stars',t('favorites.title'),'star',c.stars,star)
  $('#sources').innerHTML=Object.entries(names).map(([s,name])=>button(s,name,s,c[s]||0,source===s&&!bucket)).join('')
  $('#classification').hidden=!c.codex&&!c.aux
- $('#groups').innerHTML=button('plain',labels.plain,'all',c.plain||0,bucket==='plain')+
-  button('project',labels.project,'folder',c.project||0,bucket==='project'&&!project)+
+ $('#groups').innerHTML=button('plain',l.plain,'all',c.plain||0,bucket==='plain')+
+  button('project',l.project,'folder',c.project||0,bucket==='project'&&!project)+
   state.projects.map(p=>button('p-'+p.project,p.category,'folder',p.n,project===p.project)).join('')+
-  (c.aux?button('aux',labels.aux,'layers',c.aux,bucket==='aux'):'')
- const heading=star?'我的收藏':state.projects.find(p=>p.project===project)?.category||labels[bucket]||names[source]||'全部对话'
+  (c.aux?button('aux',l.aux,'layers',c.aux,bucket==='aux'):'')
+ const heading=star?t('favorites.title'):state.projects.find(p=>p.project===project)?.category||l[bucket]||names[source]||t('nav.all')
  $('#name').textContent=heading
  $('#name').title=heading
  $('#total').textContent=total
  $('#bulk').disabled=!total
- $('#sort').innerHTML=icon('sort')+(order?'最早优先':'最新优先')
+ $('#sort span').textContent=order?t('list.sortOldest'):t('list.sortNewest')
  $('#groupNote').hidden=bucket!=='aux'
 }
 function syncReport(){
  const {added,updated,failed,report:r}=state.syncReport
- const head=failed?'有 '+failed+' 个文件需要检查':'同步完成'
+ const head=failed?t('sync.attention',{n:failed}):t('sync.complete')
  const issues=r.issues.map(i=>'<li>'+esc(i.name)+'<br>'+esc(i.reason)+'</li>').join('')
- panel('Codex 同步详情','<p class="hint">'+date(state.last.codex,true)+' · '+head+'</p><p>新增 '+added+' 条，更新 '+updated+' 条</p>'+
- '<p class="hint">自动跳过了 '+r.internal+' 项内部审核、'+r.aborted+' 项已中止的空会话和 '+r.empty+' 项无问答记录。这些记录不计入失败。</p>'+
+ panel(t('sync.title'),'<p class="hint">'+date(state.last.codex,true)+' · '+head+'</p><p>'+t('sync.changed',{added,updated})+'</p>'+
+ '<p class="hint">'+t('sync.skipped',{internal:r.internal,aborted:r.aborted,empty:r.empty})+'</p>'+
  (r.warning?'<p class="hint">'+esc(r.warning)+'</p>':'')+
- (issues?'<h3>未导入的文件'+(failed>25?'（前 25 项）':'')+'</h3><ul class="issues">'+issues+'</ul>':'')+
- '<footer><button class="secondary" data-do="close">关闭</button><button class="primary" data-do="sync">重新同步</button></footer>')
+ (issues?'<h3>'+t('sync.failedFiles')+(failed>25?t('sync.first25'):'')+'</h3><ul class="issues">'+issues+'</ul>':'')+
+ '<footer><button class="secondary" data-do="close">'+t('close')+'</button><button class="primary" data-do="sync">'+t('sync.again')+'</button></footer>')
 }
 function category(r){
  return r.category?'<span class="category" title="'+esc(r.category)+'"> · '+esc(r.category)+'</span>':''
 }
 function tutorialLink(s){
- const text=s==='codex'?'如何同步？':'如何导出？'
- return '<button class="tutorialLink" data-do="help" data-guide="'+s+'" aria-label="'+names[s]+' '+text+'">'+text+'</button>'
+ const text=s==='codex'?t('tutorial.sync'):t('tutorial.export')
+ return '<button class="tutorialLink" data-do="help" data-guide="'+s+'" aria-label="'+esc(t('tutorial.aria',{name:names[s],text}))+'">'+text+'</button>'
 }
 function choices(){
  return '<div class="choices">'+Object.entries(names).map(([s,name])=>{
   const sync=s==='codex'
-  const subtitle=state.last[s]?'上次更新 '+date(state.last[s],true):sync?'读取本机的对话记录':s==='gemini'?'选择插件导出的 JSON':'支持 ZIP 或 JSON'
+  const subtitle=state.last[s]?t('choice.last',{date:date(state.last[s],true)}):sync?t('choice.readLocal'):s==='gemini'?t('choice.gemini'):t('choice.chatgpt')
   return `<div class="choice">
    <div class="sourceLogo ${s}">${icon(s)}</div>
    <div class="choiceInfo"><strong>${name}</strong><small>${subtitle}</small></div>
    ${tutorialLink(s)}
-   <button class="${sync?'primary':'secondary'}" data-do="${sync?'sync':'choose'}" data-src="${s}">${icon(sync?'sync':'upload')}${sync?'一键同步':'导入文件'}</button>
+   <button class="${sync?'primary':'secondary'}" data-do="${sync?'sync':s==='gemini'?'geminiImport':'choose'}" data-src="${s}">${icon(sync?'sync':'upload')}${sync?t('choice.sync'):s==='gemini'?t('choice.import'):t('choice.file')}</button>
   </div>`
  }).join('')+'</div>'
 }
 function external(url,label){
  return '<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+label+icon('external')+'</a>'
 }
-const guides={
- gemini:{
-  name:'Gemini',title:'用浏览器插件导出 Gemini 对话',
-  steps:[
-   ['下载并解压插件','点击下方「下载插件」，把 <code>Shiye-Gemini.zip</code> 解压到固定位置。安装后请保留解压的文件夹。'],
-   ['在 Chrome 或 Edge 中加载','在地址栏输入 <code>chrome://extensions</code> 或 <code>edge://extensions</code>。开启「开发者模式」，点「加载已解压的扩展程序」，选择包含 <code>manifest.json</code> 的文件夹。'],
-   ['手动读取对话','在同一浏览器'+external('https://gemini.google.com/app','登录 Gemini')+'，核对默认账号。从扩展菜单打开「拾页 · Gemini 导出」，点「开始读取对话」，保持页面打开。'],
-   ['下载 JSON，回到拾页','核对会话数量后点「下载 JSON」。回到这里点「导入 Gemini」，选择 <code>gemini-conversations.json</code>。']
-  ],
-  trouble:'读不到对话时，先检查 Gemini 网页里能否看到历史记录。多个账号请分开使用浏览器配置。若网页接口变化，插件可能无法读取全部对话。导入时请选插件生成的 JSON，不要选插件安装包。'
- },
- chatgpt:{
-  name:'ChatGPT',title:'从 ChatGPT 导出聊天记录',
-  steps:[
-   ['进入数据控制',external('https://chatgpt.com/','打开 ChatGPT')+'，登录后点击头像，进入「设置」→「数据控制」。'],
-   ['申请导出','在「导出数据」旁点「导出」，然后确认。准备文件可能需要几天，最长可达 7 天。'],
-   ['下载 ZIP 文件','收到邮件或短信后，用申请导出的同一账号打开下载链接。从设置申请的下载链接在收到后 <b>24 小时</b>内有效。'],
-   ['回到拾页导入','点下方「导入 ChatGPT」，选择整个 ZIP。也可解压后选择 <code>conversations.json</code>。有多个带编号的对话 JSON 时可以多选。']
-  ],
-  trouble:'请选对话 JSON，HTML 文件只能用来浏览。个人账号也可通过 '+external('https://privacy.openai.com/','隐私门户')+'申请数据。Business、Enterprise 等受管工作区请联系管理员。',
-  docs:'https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data'
- },
- codex:{
-  name:'Codex',title:'同步这台电脑上的 Codex',
-  steps:[
-   ['先在本机使用 Codex','确认这台电脑上已保存至少一条 Codex 对话。无需申请导出包。'],
-   ['点击「同步 Codex」','拾页会读取本机的会话和已归档记录。同步后点左侧的「普通会话」或项目名查看，后台任务另列在「辅助记录」。'],
-   ['按需开启自动同步','打开「数据与设置」，勾选「自动同步 Codex」。拾页运行时每 5 分钟检查一次，退出应用后暂停。']
-  ],
-  trouble:'点击侧栏同步按钮旁的详情图标，查看跳过和失败的原因。没有问答的记录会跳过。另一台电脑里的拾页记录可以通过「备份与迁移」带过来。'
- },
- export:{
-  name:'导出与换机',title:'从拾页导出对话或迁移档案',
-  steps:[
-   ['保存一条对话','点开对话，点击正文右上角的导出图标，浏览器会下载一份可阅读的 Markdown 文本文件（.md）。'],
-   ['按平台或项目批量导出','先在左侧选来源或项目，也可以搜索关键词。点右上角「批量导出」，核对数量后下载 ZIP。只会导出当前筛选范围内的对话。'],
-   ['换电脑时导出完整备份','在原电脑点「备份与迁移」→「导出备份」。将 <code>.shiye</code> 文件带到新电脑，打开拾页，点「从备份恢复」或「备份与迁移」，选择文件并核对预览。']
-  ],
-  trouble:'换机请使用 .shiye 文件。恢复会替换新电脑上的记录和设置，有原档案时会先保存副本。备份含对话原文，未加密，请妥善保管。'
+const guideDocs={chatgpt:'https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data'}
+function guides(){
+ const g=k=>t('guide.'+k)
+ // Guides differ in length; titles may carry placeholders just like bodies.
+ const steps=(topic,params)=>{
+  const list=[]
+  for(let i=1;has('guide.'+topic+'.s'+i+'t');i++)list.push([t('guide.'+topic+'.s'+i+'t',params),t('guide.'+topic+'.s'+i+'b',params)])
+  return list
+ }
+ return{
+  gemini:{
+   name:'Gemini',title:g('gemini.title'),
+   steps:steps('gemini',{button:t('guide.download'),link:external('https://gemini.google.com/app',t('guide.signInGemini')),ext:t('guide.extName'),start:t('guide.extStart'),download:t('guide.extDownload'),import:t('guide.import',{name:'Gemini'})}),
+   trouble:g('gemini.trouble')
+  },
+  chatgpt:{
+   name:'ChatGPT',title:g('chatgpt.title'),
+   steps:steps('chatgpt',{link:external('https://chatgpt.com/',t('guide.openChatgpt')),import:t('guide.import',{name:'ChatGPT'})}),
+   trouble:t('guide.chatgpt.trouble',{link:external('https://privacy.openai.com/',t('guide.privacyPortal'))})
+  },
+  codex:{
+   name:'Codex',title:g('codex.title'),
+   steps:steps('codex',{sync:t('nav.sync'),plain:t('groups.plain'),aux:t('groups.aux'),settings:t('nav.settings'),auto:t('settings.auto')}),
+   trouble:t('guide.codex.trouble',{migration:t('nav.migration')})
+  },
+  export:{
+   name:g('export.name'),title:g('export.title'),
+   steps:steps('export',{bulk:t('header.bulk'),migration:t('nav.migration'),export:t('migration.export'),restore:t('welcome.restore')}),
+   trouble:g('export.trouble')
+  }
  }
 }
 function showGuide(topic,focusTab=false){
- const key=Object.hasOwn(guides,topic)?topic:'gemini'
- const guide=guides[key]
+ const all=guides()
+ const key=Object.hasOwn(all,topic)?topic:'gemini'
+ const guide=all[key]
  const file=key==='gemini'||key==='chatgpt'
- const controls=file?'<button class="primary" data-do="choose" data-src="'+key+'">'+icon('upload')+'导入 '+guide.name+'</button>':
-  key==='codex'?'<button class="secondary" data-do="settings">数据与设置</button><button class="primary" data-do="sync">'+icon('sync')+'同步 Codex</button>':
-  '<button class="secondary" data-do="bulk" '+(total?'':'disabled')+'>批量导出</button><button class="primary" data-do="migration">备份与迁移</button>'
- const tabs=Object.entries(guides).map(([k,g])=>'<button data-do="help" data-guide="'+k+'" aria-pressed="'+(key===k)+'">'+(k==='export'?'':icon(k))+g.name+'</button>').join('')
- panel('使用教程',`<div class="guide">
-  <div class="guideTopics" role="group" aria-label="选择教程">${tabs}</div>
+ const controls=file?'<button class="primary" data-do="choose" data-src="'+key+'">'+icon('upload')+t('guide.import',{name:guide.name})+'</button>':
+  key==='codex'?'<button class="secondary" data-do="settings">'+t('nav.settings')+'</button><button class="primary" data-do="sync">'+icon('sync')+t('nav.sync')+'</button>':
+  '<button class="secondary" data-do="bulk" '+(total?'':'disabled')+'>'+t('header.bulk')+'</button><button class="primary" data-do="migration">'+t('nav.migration')+'</button>'
+ const tabs=Object.entries(all).map(([k,g])=>'<button data-do="help" data-guide="'+k+'" aria-pressed="'+(key===k)+'">'+(k==='export'?'':icon(k))+g.name+'</button>').join('')
+ panel(t('guide.title'),`<div class="guide">
+  <div class="guideTopics" role="group" aria-label="${t('guide.topics')}">${tabs}</div>
   <section aria-labelledby="topicTitle">
    <h3 id="topicTitle">${guide.title}</h3>
    <ol>${guide.steps.map(([title,body])=>'<li><strong>'+title+'</strong><p>'+body+'</p></li>').join('')}</ol>
-   ${key==='gemini'?'<p class="guideNote">插件只在你点击后读取问答文字，不含图片和附件。下次更新只需重复第 3、4 步。</p>':file?'<p class="guideNote">拾页只归档问答文字。图片和附件请保留原包。有新对话时，重新导出并导入即可。</p>':''}
-   <details><summary>${file?'找不到选项或导入失败？':key==='codex'?'没有找到对话？':'恢复前要注意什么？'}</summary>
-    <p>${guide.trouble}${key==='chatgpt'?' 单个文件上限 2 GB。压缩包太大时，先解压再选对应的 JSON。':''}</p>
+   ${key==='gemini'?'<p class="guideNote">'+t('guide.noteGemini')+'</p>':file?'<p class="guideNote">'+t('guide.noteFile')+'</p>':''}
+   <details><summary>${file?t('guide.troubleFile'):key==='codex'?t('guide.troubleCodex'):t('guide.troubleExport')}</summary>
+    <p>${guide.trouble}${key==='chatgpt'?' '+t('guide.chatgptExtra'):''}</p>
    </details>
   </section>
-  <footer>${key==='gemini'?'<a class="getExtension" href="/Shiye-Gemini.zip" download="Shiye-Gemini.zip">'+icon('export')+'下载插件</a>':guide.docs?external(guide.docs,'官方说明'):''}${controls}</footer>
+  <footer>${key==='gemini'?'<a class="getExtension" href="/Shiye-Gemini.zip" download="Shiye-Gemini.zip">'+icon('export')+t('guide.download')+'</a>':guideDocs[key]?external(guideDocs[key],t('guide.docs')):''}${controls}</footer>
  </div>`)
  modal.scrollTop=0
  if(focusTab)modal.querySelector('[aria-pressed="true"]').focus({preventScroll:true})
@@ -188,7 +193,7 @@ function showGuide(topic,focusTab=false){
 const panels=setupPanels(request,toast)
 function renderRows(){
  const mark=highlighter(query)
- list.innerHTML=rows.map(r=>'<button class="row '+(r.id===active?'selected':'')+'" data-do="open" data-id="'+r.id+'"><span class="meta">'+icon(r.source)+names[r.source]+category(r)+(r.star?icon('star','gold'):'')+'<time>'+date(r.stamp)+'</time></span><b>'+mark(r.title)+'</b><span class="preview">'+mark(excerpt(r.preview,query))+'</span></button>').join('')+(rows.length<total?'<button class="link" data-do="more">加载更多对话</button>':'')
+ list.innerHTML=rows.map(r=>'<button class="row '+(r.id===active?'selected':'')+'" data-do="open" data-id="'+r.id+'"><span class="meta">'+icon(r.source)+names[r.source]+category(r)+(r.star?icon('star','gold'):'')+'<time>'+date(r.stamp)+'</time></span><b>'+mark(r.title)+'</b><span class="preview">'+mark(excerpt(r.preview,query))+'</span></button>').join('')+(rows.length<total?'<button class="link" data-do="more">'+t('list.more')+'</button>':'')
 }
 async function refresh(more=false){
  const v=++version
@@ -201,16 +206,20 @@ async function refresh(more=false){
  $('#library').hidden=reader.hidden=empty
  panels.setEmpty(empty)
  if(empty){
-  $('#empty').innerHTML='<div class="welcome">'+art+'<h1>把 AI 对话收在一起</h1><p>Gemini 用插件导出，ChatGPT 导入导出包，Codex 可直接同步。</p>'+choices()+'<button class="link help" data-do="help">'+icon('help')+'导入与导出教程</button><button class="link help" data-do="migration">'+icon('archive')+'从备份恢复</button></div>'
+  $('#empty').innerHTML='<div class="welcome">'+art+'<h1>'+t('welcome.title')+'</h1><p>'+t('welcome.body')+'</p>'+choices()+'<button class="link help" data-do="help">'+icon('help')+t('welcome.guide')+'</button><button class="link help" data-do="migration">'+icon('archive')+t('welcome.restore')+'</button></div>'
   document.body.classList.remove('reading');return
  }
  if(!more)list.scrollTop=0
  if(!rows.length){
   panels.reveal("list")
   active='';current=null;readVersion++;document.body.classList.remove('reading')
-  list.innerHTML='<div class="nohit"><h2>'+(query?'没有找到相关对话':star?'暂时没有收藏':bucket?'暂无'+labels[bucket]:'还没有 '+names[source]+' 对话')+'</h2>'+(query?'换个短一些的关键词试试。':bucket?'可以同步 Codex，检查是否有新对话。':star?'点击对话右上角的星标即可收藏。':source==='codex'?'点击下方按钮读取本机记录。':source==='gemini'?'使用拾页浏览器插件导出对话，再选择插件生成的 JSON 文件。':'先从 '+names[source]+' 导出聊天记录，再导入 ZIP 或 JSON 文件。')+'<br><button class="secondary" data-do="'+(query?'clear':star?'scope':source==='codex'?'sync':'choose')+'" data-src="'+source+'">'+(query?'清空搜索':star?'浏览全部对话':source==='codex'?'同步 Codex':'导入文件')+'</button></div>'
+  const l=labels()
+  const heading=query?t('empty.noMatch'):star?t('empty.noFavorites'):bucket?t('empty.noBucket',{label:l[bucket]}):t('empty.noSource',{name:names[source]})
+  const hint=query?t('empty.shorter'):bucket?t('empty.syncHint'):star?t('empty.starHint'):source==='codex'?t('empty.codexHint'):source==='gemini'?t('empty.geminiHint'):t('empty.exportHint',{name:names[source]})
+  const label=query?t('empty.clear'):star?t('empty.browseAll'):source==='codex'?t('nav.sync'):t('choice.file')
+  list.innerHTML='<div class="nohit"><h2>'+heading+'</h2>'+hint+'<br><button class="secondary" data-do="'+(query?'clear':star?'scope':source==='codex'?'sync':'choose')+'" data-src="'+source+'">'+label+'</button></div>'
   if(!query&&!star&&source)list.querySelector('.nohit').insertAdjacentHTML('beforeend','<br>'+tutorialLink(source))
-  reader.innerHTML='<div class="nohit">选择一条对话，在这里查看原文</div>';return
+  reader.innerHTML='<div class="nohit">'+t('reader.pick')+'</div>';return
  }
  if(!rows.some(r=>r.id===active))active=rows[0].id
  renderRows()
@@ -227,20 +236,20 @@ async function openThread(id,chosen=true){
  current=c
  const mark=highlighter(query)
  const button=(action,ic,title,extra='')=>'<button class="square '+extra+'" title="'+title+'" aria-label="'+title+'" data-do="'+action+'">'+icon(ic)+'</button>'
- reader.innerHTML='<div class="readerhead"><div class="sub">'+button('back','back','返回列表','return')+icon(c.source)+names[c.source]+category(c)+' · '+date(c.stamp,true)+' · '+c.notes.length+' 条消息<div class="tools">'+button('favorite','star',c.star?'取消收藏':'收藏对话',c.star?'favorite':'')+button('copyAll','copy','复制全文')+button('single','export','导出本条对话')+'</div></div><h2>'+mark(c.title)+'</h2></div><div id="body">'+c.notes.map((m,i)=>'<section class="msg '+m.role+'"><div class="by">'+icon(m.role==='user'?'user':c.source)+'<b>'+(m.role==='user'?'我':names[c.source])+'</b>'+(m.at?date(m.at,true):'')+'<button class="square" data-do="copy" data-idx="'+i+'" aria-label="复制这条消息" title="复制这条消息">'+icon('copy')+'</button></div><div class="markdown">'+preview(m.text,mark)+'</div></section>').join('')+'</div>'
+ reader.innerHTML='<div class="readerhead"><div class="sub">'+button('back','back',t('reader.back'),'return')+icon(c.source)+names[c.source]+category(c)+' · '+date(c.stamp,true)+' · '+t('reader.messages',{n:c.notes.length})+'<div class="tools"><button class="link continue-in" data-do="continueIn">'+icon('external')+t('reader.continue')+'</button>'+button('favorite','star',c.star?t('reader.unfavorite'):t('reader.favorite'),c.star?'favorite':'')+button('copyAll','copy',t('reader.copyAll'))+button('single','export',t('reader.exportOne'))+'</div></div><h2>'+mark(c.title)+'</h2></div><div id="body">'+c.notes.map((m,i)=>'<section class="msg '+m.role+'"><div class="by">'+icon(m.role==='user'?'user':c.source)+'<b>'+(m.role==='user'?t('me'):names[c.source])+'</b>'+(m.at?date(m.at,true):'')+'<button class="square" data-do="copy" data-idx="'+i+'" aria-label="'+t('reader.copyMessage')+'" title="'+t('reader.copyMessage')+'">'+icon('copy')+'</button></div><div class="markdown">'+preview(m.text,mark)+'</div></section>').join('')+'</div>'
  if(query){
   const matches=$('#body').querySelectorAll('mark')
   if(matches.length){
    let position=0
    const control=document.createElement('div')
    control.className='matches'
-   control.innerHTML='<span></span><button class="square" aria-label="上一处" title="上一处">'+icon('back')+'</button><button class="square" aria-label="下一处" title="下一处">'+icon('back')+'</button>'
+   control.innerHTML='<span></span><button class="square" aria-label="'+t('reader.prev')+'" title="'+t('reader.prev')+'">'+icon('back')+'</button><button class="square" aria-label="'+t('reader.next')+'" title="'+t('reader.next')+'">'+icon('back')+'</button>'
    $('.readerhead').append(control)
    function go(delta){
     matches[position].classList.remove('hit')
     position=(position+delta+matches.length)%matches.length
     matches[position].classList.add('hit')
-    control.firstChild.textContent='正文匹配 '+(position+1)+' / '+matches.length
+    control.firstChild.textContent=t('reader.matches',{i:position+1,n:matches.length})
     matches[position].scrollIntoView({block:'center',inline:'nearest'})
    }
    control.children[1].onclick=()=>go(-1)
@@ -251,28 +260,180 @@ async function openThread(id,chosen=true){
 }
 function panel(title,content){
  modal.scrollTop=0
- modal.innerHTML='<h2 id="dialogTitle">'+title+'<button class="square close" data-do="close" aria-label="关闭">'+icon('close')+'</button></h2>'+content
+ modal.innerHTML='<h2 id="dialogTitle">'+title+'<button class="square close" data-do="close" aria-label="'+t('close')+'">'+icon('close')+'</button></h2>'+content
  if(!modal.open)modal.showModal()
  else modal.querySelector('.close').focus({preventScroll:true})
 }
+function geminiImport(){
+ panel(t('gemini.importTitle'),`<div class="transfer gemini-options">
+  <h3>${t('gemini.paste')}</h3>
+  <p>${t('gemini.pasteBody')}</p>
+  <button class="primary" id="pasteGemini">${icon('copy')}${t('gemini.pasteButton')}</button>
+  <h3>${t('gemini.bulkTitle')}</h3>
+  <p>${t('gemini.bulkBody',{guide:'<button class="tutorialLink" data-do="help" data-guide="gemini">'+t('gemini.guideLink')+'</button>'})}</p>
+  <p>${t('gemini.bulkTakeout',{link:external('https://takeout.google.com/',t('gemini.takeout'))})}</p>
+  <button class="secondary" data-do="choose" data-src="gemini">${icon('upload')}${t('gemini.choose')}</button>
+ </div>`)
+ $('#pasteGemini').onclick=geminiPaste
+}
+function geminiPaste(){
+ panel(t('gemini.pasteTitle'),`<div class="transfer gemini-options">
+  <p>${t('gemini.pasteNote')}</p>
+  <div id="geminiRounds"></div>
+  <button class="link" id="addRound">${icon('plus')}${t('gemini.addRound')}</button>
+  <div id="transferStatus" role="status"></div>
+  <footer><button class="secondary" data-do="close">${t('cancel')}</button><button class="primary" id="saveRounds">${t('gemini.importInto')}</button></footer>
+ </div>`)
+ const rounds=$('#geminiRounds')
+ function addRound(){
+  const group=document.createElement('fieldset')
+  group.innerHTML='<legend>'+t('gemini.round',{n:rounds.childElementCount+1})+'</legend><label>'+t('me')+'<textarea rows="2" placeholder="'+t('gemini.question')+'"></textarea></label><label>Gemini<textarea rows="4" placeholder="'+t('gemini.answer')+'"></textarea></label>'
+  rounds.append(group)
+  group.querySelector('textarea').focus()
+ }
+ addRound()
+ $('#addRound').onclick=addRound
+ $('#saveRounds').onclick=async()=>{
+  const messages=[]
+  for(const group of rounds.children){
+   const [question,answer]=group.querySelectorAll('textarea')
+   if(!question.value.trim()&&!answer.value.trim()&&rounds.childElementCount>1)continue
+   if(!question.value.trim()||!answer.value.trim()){
+    $('#transferStatus').className='warning'
+    $('#transferStatus').textContent=t('gemini.both')
+    const missing=question.value.trim()?answer:question
+    missing.focus()
+    return
+   }
+   messages.push({role:'user',content:question.value.trim()},{role:'assistant',content:answer.value.trim()})
+  }
+  if(!messages.length){rounds.querySelector('textarea').focus();return}
+  const bytes=new TextEncoder().encode(JSON.stringify(messages))
+  const hash=await crypto.subtle.digest('SHA-256',bytes)
+  const id='paste-'+Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')
+  const time=Date.now()/1000
+  const file=new File([JSON.stringify({conversations:[{id,create_time:time,update_time:time,messages}]})],'gemini-conversations.json')
+  await processData('import','gemini',[file])
+ }
+}
+function geminiExport(thread){
+ const params=thread?{id:thread.id}:opt()
+ const title=thread?esc(thread.title):t('gemini.scopeTitle',{n:total})
+ panel(t('gemini.exportTitle'),`<div class="transfer gemini-options">
+  <h3>${title}</h3>
+  <p>${t('gemini.exportBody')}</p>
+  <button class="primary" id="geminiZip">${icon('export')}${t('gemini.downloadZip')}</button>
+  <div id="transferStatus" role="status"></div>
+  <h3>${t('gemini.confirmTitle')}</h3>
+  <p>${t('gemini.confirmBody',{link:external('https://gemini.google.com/import',t('gemini.importPage'))})}</p>
+  <p>${t('gemini.limits',{link:external('https://support.google.com/gemini/answer/16868299#import_chat',t('gemini.googleNotes'))})}</p>
+  ${thread?`<h3>${t('gemini.chatDirectly')}</h3>
+  <p>${t('gemini.chatDirectlyBody')}</p>
+  <div class="place-actions"><button class="secondary" id="copyGemini">${icon('copy')}${t('gemini.copyQA')}</button>
+  ${windows?'':'<a href="googlegemini://newchat">'+t('gemini.openApp')+'</a>'}${external('https://gemini.google.com/app',t('gemini.web'))}</div>`:''}
+  <footer><button class="secondary" id="geminiBack">${t('back')}</button><button class="primary" data-do="close">${t('done')}</button></footer>
+ </div>`)
+ $('#geminiBack').onclick=()=>thread?continueIn(thread):action($('#bulk'))
+ $('#geminiZip').onclick=()=>transfer(t('gemini.building'),async()=>{
+  const data=await request('export',{...params,format:'gemini'})
+  download(data,t('file.geminiZip')+(thread?thread.id.slice(0,8):new Date().toLocaleDateString('sv-SE'))+'.zip')
+  $('#transferStatus').textContent=t('gemini.zipReady')
+ })
+ if(thread)$('#copyGemini').onclick=()=>transfer('',async()=>{
+  await navigator.clipboard.writeText(t('gemini.clipboard')+thread.title+'\n\n'+thread.notes.map(m=>(m.role==='user'?t('me'):names[thread.source])+'\n'+m.text).join('\n\n'))
+  $('#copyGemini').textContent=t('gemini.qaCopied')
+ })
+}
+function download(data,name){
+ const a=document.createElement('a')
+ a.download=name
+ a.href=URL.createObjectURL(data)
+ document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+}
+function openCodex(id,original=false){
+ return transfer(t('session.openingCodex'),async()=>{
+  await request('openCodex',{id,original})
+  $('#transferStatus').textContent=original?t('session.codexOriginal'):t('session.codexNew',{terminal:t('session.continueTerminal')})
+ })
+}
+function continueIn(thread){
+ const targets={codex:'Codex App / CLI','claude-code':'Claude Code',gemini:'Gemini App'}
+ let projectChoice,target='codex'
+ panel(t('session.title'),`<div class="transfer">
+  <h3>${esc(thread.title)}</h3>
+  <p>${names[thread.source]} · ${t('reader.messages',{n:thread.notes.length})}</p>
+  ${thread.source==='codex'?`<button class="secondary" id="openOriginal">${icon('external')}${t('session.openOriginal')}</button>
+  <h3>${t('session.copyTitle')}</h3>`:''}
+  <div class="session-target" role="group" aria-label="${t('session.targets')}">
+   ${Object.entries(targets).map(([id,name])=>`<button data-target="${id}" aria-pressed="${id===target}">${name}</button>`).join('')}
+  </div>
+  <div id="projectPath"></div>
+  <p>${t('session.body')}</p>
+  <div id="transferStatus" role="status"></div>
+  <footer>
+   <button class="primary" id="chooseProject">${icon('folder')}${t('session.chooseFolder')}</button>
+   <button class="primary" id="createSession" hidden>${t('session.create')}</button>
+  </footer>
+ </div>`)
+ if($('#openOriginal'))$('#openOriginal').onclick=()=>openCodex(thread.id,true)
+ const choose=$('#chooseProject'),create=$('#createSession')
+ const buttons=modal.querySelectorAll('[data-target]')
+ for(const button of buttons)button.onclick=()=>{
+  if(button.dataset.target==='gemini')return geminiExport(thread)
+  target=button.dataset.target
+  for(const b of buttons)b.setAttribute('aria-pressed',String(b===button))
+  $('#transferStatus').textContent=''
+ }
+ choose.onclick=()=>transfer(t('session.picking'),async()=>{
+  const picked=await request('pickProject')
+  $('#transferStatus').textContent=''
+  if(!picked)return
+  projectChoice=picked
+  $('#projectPath').innerHTML=describePath(t('session.projectFolder'),picked.folder)
+  choose.className='secondary'
+  choose.textContent=t('session.rechoose')
+  create.hidden=false
+ })
+ create.onclick=()=>transfer(t('session.creating'),async()=>{
+  const result=await request('createSession',{id:thread.id,target,token:projectChoice.token})
+  const codex=target==='codex'
+  panel(t('session.created',{name:codex?'Codex':targets[target]}),`<div class="transfer">
+   ${result.warning?'<p>'+esc(result.warning)+'</p>':''}
+   ${describePath(t('session.projectFolder'),result.cwd)}
+   <p>${codex?t('session.codexSame'):t('session.claudeOpen')}</p>
+   ${codex?'<button class="primary" id="openCodex">'+icon('external')+t('session.openCodex')+'</button>':''}
+   ${describePath(t('session.terminalCommand'),result.command)}
+   <details><summary>${t('session.showFile')}</summary><div class="file-path">${esc(result.file)}</div></details>
+   <div id="transferStatus" role="status"></div>
+   <footer><button class="secondary" id="copyResume">${icon('copy')}${t('session.copyCommand')}</button>
+    <button class="${codex?'secondary':'primary'}" id="launchSession">${icon('external')}${t('session.continueTerminal')}</button></footer>
+  </div>`)
+  if(codex)$('#openCodex').onclick=()=>openCodex(result.id)
+  $('#copyResume').onclick=()=>transfer('',async()=>{
+   await navigator.clipboard.writeText(result.command)
+   $('#transferStatus').textContent=t('session.commandCopied')
+  })
+  $('#launchSession').onclick=()=>transfer(t('session.openingTerminal'),async()=>{
+   await request('launchSession',{id:result.id})
+   $('#transferStatus').textContent=t('session.terminalOpened',{name:codex?'Codex':targets[target]})
+  })
+ })
+}
 function migration(){
  const c=state.counts
- panel('备份与迁移',`<div class="transfer">
-  <h3>导出完整备份</h3>
-  <p>包含全部 ${c.stored} 条记录、${c.stars} 条收藏、${state.projects.length} 个项目及同步设置。备份包含对话原文，未加密，请妥善保管。</p>
-  <button class="primary" id="makeBackup">${icon('export')}导出备份</button>
-  <h3>在这台电脑上恢复</h3>
-  <p>选择从拾页导出的 .shiye 文件。先预览再确认，恢复后仍使用本机的存储位置。</p>
-  <button class="secondary" id="loadBackup">${icon('folder')}选择备份文件</button>
+ panel(t('migration.title'),`<div class="transfer">
+  <h3>${t('migration.exportTitle')}</h3>
+  <p>${t('migration.exportBody',{stored:c.stored,stars:c.stars,projects:state.projects.length})}</p>
+  <button class="primary" id="makeBackup">${icon('export')}${t('migration.export')}</button>
+  <h3>${t('migration.restoreTitle')}</h3>
+  <p>${t('migration.restoreBody')}</p>
+  <button class="secondary" id="loadBackup">${icon('folder')}${t('migration.chooseBackup')}</button>
   <div id="transferStatus" role="status"></div>
  </div>`)
- $('#makeBackup').onclick=()=>transfer('正在打包并校验全部记录…',async()=>{
+ $('#makeBackup').onclick=()=>transfer(t('migration.packing'),async()=>{
   const data=await request('backup')
-  const a=document.createElement('a')
-  a.download='拾页备份-'+new Date().toLocaleDateString('sv-SE')+'.shiye'
-  a.href=URL.createObjectURL(data)
-  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
-  $('#transferStatus').textContent='备份已生成，请在浏览器下载列表中确认保存。'
+  download(data,t('file.backup')+new Date().toLocaleDateString('sv-SE')+'.shiye')
+  $('#transferStatus').textContent=t('migration.backupReady')
  })
  $('#loadBackup').onclick=()=>$('#backupPicker').click()
 }
@@ -292,26 +453,26 @@ $('#backupPicker').onchange=e=>{
  const file=e.target.files[0]
  e.target.value=''
  if(!file||!modal.open||!$('#transferStatus'))return
- transfer('正在检查备份文件…',async()=>{
+ transfer(t('migration.checking'),async()=>{
   const data=await request('inspect',{},file)
   const current=state.counts.stored
-  panel('确认恢复备份',`<div class="transfer">
+  panel(t('migration.confirmTitle'),`<div class="transfer">
    <h3>${esc(file.name)}</h3>
-   <p>备份时间 ${date(data.created,true)}</p>
-   <dl><dt>对话</dt><dd>${data.stored-data.aux} 条</dd><dt>辅助记录</dt><dd>${data.aux} 条</dd>
-   <dt>收藏</dt><dd>${data.stars} 条</dd><dt>项目</dt><dd>${data.projects} 个</dd>
-   <dt>自动同步 Codex</dt><dd>${data.auto?'开启':'关闭'}</dd></dl>
-   <p>${current?'恢复将替换本机现有的 '+current+' 条记录和设置。拾页会先在当前档案目录保存一份恢复前的备份。':'恢复会将备份中的所有记录和设置写入本机。'}${data.auto?'恢复后会自动读取本机的 Codex 记录。':''}</p>
+   <p>${t('migration.backupTime',{date:date(data.created,true)})}</p>
+   <dl><dt>${t('migration.conversations')}</dt><dd>${t('unit.records',{n:data.stored-data.aux})}</dd><dt>${t('migration.aux')}</dt><dd>${t('unit.records',{n:data.aux})}</dd>
+   <dt>${t('migration.favorites')}</dt><dd>${t('unit.records',{n:data.stars})}</dd><dt>${t('migration.projects')}</dt><dd>${t('unit.projects',{n:data.projects})}</dd>
+   <dt>${t('migration.autoSync')}</dt><dd>${data.auto?t('migration.on'):t('migration.off')}</dd></dl>
+   <p>${current?t('migration.replaceBody',{n:current}):t('migration.freshBody')}${data.auto?t('migration.autoNote'):''}</p>
    <div id="transferStatus" role="status"></div>
-   <footer><button class="secondary" data-do="migration">取消</button><button class="primary" id="restoreBackup">${current?'替换并恢复':'确认恢复'}</button></footer>
+   <footer><button class="secondary" data-do="migration">${t('cancel')}</button><button class="primary" id="restoreBackup">${current?t('migration.replace'):t('migration.confirm')}</button></footer>
   </div>`)
-  $('#restoreBackup').onclick=()=>transfer('正在恢复，请保持拾页运行…',async()=>{
+  $('#restoreBackup').onclick=()=>transfer(t('migration.restoring'),async()=>{
    const result=await request('restore',{digest:data.digest},file)
    clearTimeout(timer);source=bucket=project=query=input.value=active='';star=order=false
    currentViewReset()
-   panel('恢复完成','<div class="transfer"><p>已恢复 '+result.stored+' 条记录、'+result.stars+' 条收藏和 '+result.projects+' 个项目。</p>'+
-    (result.previous?describePath('恢复前的备份',result.previous):'')+
-    '<footer><button class="primary" data-do="close">查看对话</button></footer></div>')
+   panel(t('migration.doneTitle'),'<div class="transfer"><p>'+t('migration.doneBody',{stored:result.stored,stars:result.stars,projects:result.projects})+'</p>'+
+    (result.previous?describePath(t('migration.previous'),result.previous):'')+
+    '<footer><button class="primary" data-do="close">'+t('migration.view')+'</button></footer></div>')
    try{await refresh()}catch{window.location.reload()}
   })
  })
@@ -327,22 +488,22 @@ let switching=false
 async function settings(success=''){
  const place=await request('storage')
  const available=place.available&&!!state
- const location=describePath('存储位置',place.file)+
-  (available?'<div class="place-actions"><button class="secondary" id="reveal">'+icon('folder')+(windows?'打开文件夹':'在访达中显示')+'</button><button class="link" id="change">更改位置…</button></div>':
-  '<button class="secondary" id="retry">重新连接</button>')+
+ const location=describePath(t('settings.location'),place.file)+
+  (available?'<div class="place-actions"><button class="secondary" id="reveal">'+icon('folder')+t(windows?'settings.openFolder':'settings.reveal')+'</button><button class="link" id="change">'+t('settings.change')+'</button></div>':
+  '<button class="secondary" id="retry">'+t('settings.reconnect')+'</button>')+
   '<div id="storage-note" role="status"></div>'
- const controls=available?`<label class="setting"><div>自动同步 Codex<span>拾页运行时，每 5 分钟检查本机新对话。</span></div><input type="checkbox" id="auto" ${state.auto?'checked':''}></label>
-  <div class="setting"><div>从已有 hstry 资料库导入<span>复制对话到拾页，保留原资料库。</span></div><button class="secondary" data-do="existing">导入</button></div>
-  <button class="link" data-do="migration">备份与迁移</button><button class="link" data-do="help">导入与导出教程</button>`:''
- panel('数据与设置','<div class="location">'+location+'</div>'+controls)
+ const controls=available?`<label class="setting"><div>${t('settings.auto')}<span>${t('settings.autoHint')}</span></div><input type="checkbox" id="auto" ${state.auto?'checked':''}></label>
+  <div class="setting"><div>${t('settings.existing')}<span>${t('settings.existingHint')}</span></div><button class="secondary" data-do="existing">${t('settings.import')}</button></div>
+  <button class="link" data-do="migration">${t('nav.migration')}</button><button class="link" data-do="help">${t('welcome.guide')}</button>`:''
+ panel(t('settings.title'),'<div class="location">'+location+'</div>'+controls)
  const note=$('#storage-note')
  if(!available){
-  note.textContent='档案暂时无法打开。请检查存储设备和文件权限，恢复连接后重试。'
+  note.textContent=t('settings.unavailable')
   note.className='warning'
   $('#retry').onclick=()=>window.location.reload()
   return
  }
- const info=state.counts.stored+' 条记录 · 收藏和同步设置也保存在此文件中。导出文件由浏览器另存。'
+ const info=t('settings.info',{n:state.counts.stored})
  note.textContent=success||info
  const change=$('#change')
  $('#reveal').onclick=async()=>{
@@ -350,7 +511,7 @@ async function settings(success=''){
  }
  change.onclick=async()=>{
   change.disabled=true
-  note.textContent='请在系统窗口中选择文件夹。'
+  note.textContent=t('settings.pickFolder')
   note.className=''
   try{
    const choice=await request('pick')
@@ -361,28 +522,28 @@ async function settings(success=''){
   finally{change.disabled=false}
  }
  $('#auto').onchange=async e=>{
-  try{await request('auto',{value:e.target.checked});state.auto=e.target.checked;nav();modal.close();toast(state.auto?'已开启每 5 分钟同步':'已暂停自动同步')}
+  try{await request('auto',{value:e.target.checked});state.auto=e.target.checked;nav();modal.close();toast(state.auto?t('settings.autoOn'):t('settings.autoOff'))}
   catch(err){e.target.checked=!e.target.checked;modal.close();fail(err)}
  }
 }
 function confirmLocation(choice){
- panel('更改存储位置',describePath('当前位置',choice.from)+describePath('新位置',choice.file)+
- '<p class="hint">拾页会复制现有对话、收藏和设置，校验成功后只更新新位置。原文件会保留，作为切换时的副本。</p>'+
- '<p class="hint">建议选择本机私人文件夹。请勿让多台设备同时写入同一个档案。</p>'+
- '<div id="storage-note" role="status"></div><footer><button class="secondary" data-do="settings">取消</button><button class="primary" id="move">确认更改</button></footer>')
+ panel(t('settings.changeTitle'),describePath(t('settings.current'),choice.from)+describePath(t('settings.new'),choice.file)+
+ '<p class="hint">'+t('settings.moveBody')+'</p>'+
+ '<p class="hint">'+t('settings.moveHint')+'</p>'+
+ '<div id="storage-note" role="status"></div><footer><button class="secondary" data-do="settings">'+t('cancel')+'</button><button class="primary" id="move">'+t('settings.confirmChange')+'</button></footer>')
  $('#move').onclick=async()=>{
   const note=$('#storage-note')
   switching=true
   modal.querySelectorAll('button').forEach(b=>b.disabled=true)
-  note.textContent='正在复制并校验，请保持拾页运行…'
+  note.textContent=t('settings.moving')
   try{
    const {n}=await request('move',{id:choice.id})
-   await settings('已更改位置，校验通过，共 '+n+' 条对话。原文件已保留。')
+   await settings(t('settings.moved',{n}))
   }catch(e){
    note.className='warning';note.textContent=e.message
    modal.querySelectorAll('button:not(#move)').forEach(b=>b.disabled=false)
    $('#move').hidden=true
-   $('dialog footer button').textContent='返回设置'
+   $('dialog footer button').textContent=t('settings.back')
   }finally{switching=false}
  }
 }
@@ -390,12 +551,12 @@ modal.oncancel=e=>{if(switching)e.preventDefault()}
 async function processData(action,src,files=[]){
  if(busy)return
  modal.close();busy=true;document.body.classList.add('busy')
- document.querySelectorAll('[data-do=sync],[data-do=choose],[data-do=add],[data-do=migration],[data-do=settings],[data-do=location]').forEach(b=>b.disabled=true)
+ document.querySelectorAll('[data-do=sync],[data-do=geminiImport],[data-do=choose],[data-do=add],[data-do=migration],[data-do=settings],[data-do=location]').forEach(b=>b.disabled=true)
  try{
   const summary={updated:0,added:0,failed:0,same:0}
   let error
   for(const [i,file] of (files.length?files:[null]).entries()){
-   toast(action==='sync'?'正在同步本机 Codex 对话…':file?'正在导入 '+names[src]+' · '+(i+1)+' / '+files.length:'正在导入已有档案…','loading')
+   toast(action==='sync'?t('process.syncing'):file?t('process.importing',{name:names[src],i:i+1,n:files.length}):t('process.importingLibrary'),'loading')
    try{const s=await request(action,{source:src},file);for(const k in summary)summary[k]+=s[k]}
    catch(e){error=e;summary.failed++}
   }
@@ -409,24 +570,33 @@ async function processData(action,src,files=[]){
   await refresh()
   if(action==='sync'){
    if(summary.failed||state.syncReport?.report?.warning){$('#toast').hidden=true;syncReport();return}
-   toast(summary.added||summary.updated?'同步完成，新增 '+summary.added+' 条，更新 '+summary.updated+' 条':'Codex 对话已是最新')
+   toast(summary.added||summary.updated?t('process.syncDone',{added:summary.added,updated:summary.updated}):t('process.syncLatest'))
    return
   }
   if(action==='import'&&summary.failed){
-   importNotice(src,'新增 '+summary.added+' 条，更新 '+summary.updated+' 条，另有 '+summary.failed+' 项未导入。');return
+   importNotice(src,t('process.importPartial',{added:summary.added,updated:summary.updated,failed:summary.failed}));return
   }
-  toast((summary.added||summary.updated?'新增 '+summary.added+' 条，更新 '+summary.updated+' 条':'已是最新记录')+(summary.failed?'，有 '+summary.failed+' 项未能导入，请检查文件。':''),summary.failed?'error':'')
+  toast((summary.added||summary.updated?t('sync.changed',{added:summary.added,updated:summary.updated}):t('process.latest'))+(summary.failed?t('process.failedSuffix',{n:summary.failed}):''),summary.failed?'error':'')
  }finally{
   busy=false;document.body.classList.remove('busy')
   if(modal.open&&modal.querySelector('.guide [data-do=bulk]'))modal.querySelector('.guide [data-do=bulk]').disabled=!total
-  document.querySelectorAll('[data-do=sync],[data-do=choose],[data-do=add],[data-do=migration],[data-do=settings],[data-do=location]').forEach(b=>b.disabled=false)
+  document.querySelectorAll('[data-do=sync],[data-do=geminiImport],[data-do=choose],[data-do=add],[data-do=migration],[data-do=settings],[data-do=location]').forEach(b=>b.disabled=false)
  }
 }
 let fileSource
 $('#picker').onchange=e=>{const files=[...e.target.files];e.target.value='';if(files.length)processData('import',fileSource,files).catch(fail)}
+// No dialog can be open while the sidebar button is reachable, so the chrome, list and reader cover everything.
+async function switchLanguage(){
+ const next=getLanguage()==='zh'?'en':'zh'
+ await request('lang',{lang:next})
+ setLanguage(next)
+ applyStatic()
+ panels.redraw()
+ await refresh()
+}
 async function action(b){
  const task=b.dataset.do
- if(!state&&!['menu','close','settings','location'].includes(task)){toast('档案正在打开，请稍候。');return}
+ if(!state&&!['menu','close','settings','location','lang'].includes(task)){toast(t('process.opening'));return}
  if(task!=='menu')document.body.classList.remove('menu')
  switch(task){
  case 'menu':document.body.classList.toggle('menu');break
@@ -438,7 +608,7 @@ async function action(b){
   clearTimeout(timer)
   const scope=b.dataset.scope||''
   project=scope.startsWith('p-')?scope.slice(2):''
-  bucket=project?'project':Object.hasOwn(labels,scope)?scope:''
+  bucket=project?'project':Object.hasOwn(labels(),scope)?scope:''
   star=scope==='stars';source=bucket?'codex':star?'':scope
   active='';query=input.value='';current=null;readVersion++;reader.replaceChildren()
   document.body.classList.remove('reading');await refresh();break
@@ -447,30 +617,34 @@ async function action(b){
  case 'sort':order=!order;active='';await refresh();break
  case 'more':await refresh(true);break
  case 'clear':query=input.value='';await refresh();input.focus();break
- case 'add':panel('添加对话','<p class="hint">第一次导入？点击平台旁的教程，按步骤获取文件。</p>'+choices());break
+ case 'add':panel(t('add.title'),'<p class="hint">'+t('add.hint')+'</p>'+choices());break
  case 'sync':await processData('sync','codex');break
  case 'existing':await processData('existing');break
  case 'migration':migration();break
  case 'location':case 'settings':await settings();break
  case 'help':showGuide(b.dataset.guide||source,b.closest('.guideTopics'));break
- case 'choose':fileSource=b.dataset.src;$('#picker').accept=fileSource==='gemini'?'.json':'.zip,.json';$('#picker').click();break
+ case 'geminiImport':geminiImport();break
+ case 'geminiExport':geminiExport();break
+ case 'choose':fileSource=b.dataset.src;$('#picker').accept='.zip,.json';$('#picker').click();break
+ case 'lang':await switchLanguage();break
  case 'favorite':{
   const id=current.id,was=current.star,scroll=$('#body').scrollTop
   await request('star',{id});await refresh()
   if(current?.id===id)$('#body').scrollTop=scroll
-  toast(was?'已取消收藏':'已添加到我的收藏');break
+  toast(was?t('reader.unfavorited'):t('reader.favorited'));break
  }
- case 'copyPath':await navigator.clipboard.writeText(b.dataset.path);toast('已复制路径');break
+ case 'continueIn':continueIn(current);break
+ case 'copyPath':await navigator.clipboard.writeText(b.dataset.path);toast(t('copy.pathCopied'));break
  case 'copy':case 'copyAll':
-  await navigator.clipboard.writeText(task==='copy'?current.notes[Number(b.dataset.idx)].text:current.title+'\n\n'+current.notes.map(m=>(m.role==='user'?'我':names[current.source])+'\n'+m.text).join('\n\n'))
-  toast('已复制');break
- case 'bulk':panel('导出 '+total+' 条对话','<p class="hint">将当前范围的对话分别保存为 Markdown 文件，打包下载为 ZIP。如需换机并保留收藏和设置，请使用「备份与迁移」。</p><button class="link" data-do="help" data-guide="export">查看导出与换机教程</button><footer><button class="secondary" data-do="close">取消</button><button class="primary" data-do="download">下载 ZIP</button></footer>');break
+  await navigator.clipboard.writeText(task==='copy'?current.notes[Number(b.dataset.idx)].text:current.title+'\n\n'+current.notes.map(m=>(m.role==='user'?t('me'):names[current.source])+'\n'+m.text).join('\n\n'))
+  toast(t('copied'));break
+ case 'bulk':panel(t('bulk.title',{n:total}),'<p class="hint">'+t('bulk.body',{migration:t('nav.migration')})+'</p><button class="link" data-do="help" data-guide="export">'+t('bulk.guide')+'</button><button class="secondary" data-do="geminiExport">'+t('bulk.toGemini')+'</button><footer><button class="secondary" data-do="close">'+t('cancel')+'</button><button class="primary" data-do="download">'+t('bulk.download')+'</button></footer>');break
  case 'download':case 'single':{
-  modal.close();toast('正在整理文件…','loading')
-  const a=document.createElement('a'),single=task==='single'
-  a.download=single?current.title.slice(0,50).replace(/[\\/:*?"<>|]/g,'-')+'.md':'拾页对话档案.zip'
-  a.href=URL.createObjectURL(await request('export',single?{id:current.id}:opt()))
-  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),30000);toast('已生成文件，请查看浏览器下载列表');break
+  modal.close();toast(t('download.preparing'),'loading')
+  const single=task==='single'
+  const name=single?current.title.slice(0,50).replace(/[\\/:*?"<>|]/g,'-')+'.md':t('file.conversations')
+  download(await request('export',single?{id:current.id}:opt()),name)
+  toast(t('download.ready'));break
  }
  }
 }
@@ -494,4 +668,4 @@ setInterval(async()=>{
    }}catch{}
  }
 },60000)
-refresh().catch(e=>{list.innerHTML='<div class="nohit">'+esc(e.message)+'<br><button class="secondary" data-do="location">查看存储位置</button></div>';fail(e)})
+refresh().catch(e=>{list.innerHTML='<div class="nohit">'+esc(e.message)+'<br><button class="secondary" data-do="location">'+t('nav.location')+'</button></div>';fail(e)})

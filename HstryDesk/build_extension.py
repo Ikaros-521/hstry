@@ -9,6 +9,8 @@ def build_extension():
             bundle.write(root/'gemini-extension'/name, 'Shiye-Gemini/'+name)
         for name in ('providers/gemini.js','lib/common.js'):
             bundle.write(root.parent/'extension'/name, 'Shiye-Gemini/'+name)
+        for path in sorted((root/'gemini-extension'/'_locales').rglob('messages.json')):
+            bundle.write(path, 'Shiye-Gemini/'+path.relative_to(root/'gemini-extension').as_posix())
         bundle.write(root/'src/ui/icon.svg','Shiye-Gemini/icon.svg')
         bundle.write(root.parent/'LICENSE','Shiye-Gemini/LICENSE')
     return target

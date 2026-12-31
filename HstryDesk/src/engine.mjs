@@ -1,7 +1,10 @@
+import {geminiInput,writeGeminiExport} from './gemini-transfer.mjs'
 import {win,jsonEntries} from './windows.mjs'
+import {createSession} from './native-session.mjs'
 import {backup,inspect,restore} from './backup.mjs'
 import {loadIndex,codexHome,archiveId} from './codex-index.mjs'
 import {openArchive,relocate} from './storage.mjs'
+import {t,notice,Notice,formatDate,categoryLabel,imageText} from './ui/i18n.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {homedir} from 'node:os'
 import {join} from 'node:path'
@@ -57,27 +60,33 @@ function save(c,source,stats){
 }
 function parseFile(data,src,stats){
  const x=JSON.parse(data.toString('utf8').replace(/^\uFEFF/,''))
- const records=src==='chatgpt'?(Array.isArray(x)?x:[x]).filter(e=>e?.mapping).map(e=>parseConversation({...e,id:e.id||e.conversation_id})):parseGeminiExport(x)
- if(!records.length) throw Error('未识别到对话')
+ const records=src==='chatgpt'?(Array.isArray(x)?x:[x]).filter(e=>e?.mapping).map(e=>parseConversation({...e,id:e.id||e.conversation_id})):parseGeminiExport(geminiInput(x))
+ if(!records.length){
+  // A full Takeout ZIP may also contain activity files for unrelated Google products.
+  if(src==='gemini'&&Array.isArray(x)&&x.every(e=>typeof e?.header==='string'&&!e.header.includes('Gemini')))return
+  throw notice('error.parse')
+ }
  let usable=0
  for(const c of records)if(save(c,src,stats))usable++
- if(!usable)throw Error('找不到可读的消息')
+ if(!usable)throw notice('error.noMessages')
  if(usable<records.length)stats.failed+=records.length-usable
 }
 function importFile(file,source,stats){
  if(!/\.zip$/i.test(file)){parseFile(fs.readFileSync(file),source,stats);return}
  if(win){
   const entries=jsonEntries(file,source)
-  if(!entries.length)throw Error('找不到对话 JSON 文件')
+  if(!entries.length)throw notice('error.noJson')
   for(const entry of entries)try{parseFile(fs.readFileSync(entry),source,stats)}catch{stats.failed++}
   return
  }
- const unzip=(args,maxBuffer)=>execFileSync('/usr/bin/unzip',args,{maxBuffer,timeout:90000,stdio:['ignore','pipe','pipe']})
- const matches=source==='chatgpt'?/(?:^|\/)conversations(?:[-_]\d+)?\.json$/i:/(?:^|\/)(?:MyActivity|我的活动记录|gemini-conversations)\.json$/i
- const names=unzip(['-Z1',file],16e6).toString().split(/\r?\n/).filter(name=>matches.test(name))
- if(!names.length) throw Error('找不到对话 JSON 文件')
+ // macOS unzip mangles UTF-8 Takeout paths. BSD tar streams ZIP entries without unpacking them.
+ const mac=process.platform==='darwin'
+ const unzip=(args,maxBuffer)=>execFileSync(mac?'/usr/bin/tar':'/usr/bin/unzip',args,{maxBuffer,timeout:90000,stdio:['ignore','pipe','pipe']})
+ const matches=source==='chatgpt'?/(?:^|\/)conversations(?:[-_]\d+)?\.json$/i:/(?:^|\/)(?:My ?Activity|我的活动(?:记录)?|gemini-conversations)\.json$/i
+ const names=unzip([mac?'-tf':'-Z1',file],16e6).toString().split(/\r?\n/).filter(name=>matches.test(name))
+ if(!names.length) throw notice('error.noJson')
  for(const name of names){
-  try{parseFile(unzip(['-p',file,name.replace(/([*?\[\]\\])/g,'\\$1')],512*1024*1024),source,stats)}
+  try{parseFile(unzip([...(mac?['-xOf',file,'--']:['-p',file]),name.replace(/([*?\[\]\\])/g,'\\$1')],512*1024*1024),source,stats)}
   catch{stats.failed++}
  }
 }
@@ -101,6 +110,10 @@ if(!pref('grouped')&&get("SELECT 1 FROM threads WHERE source='codex' LIMIT 1")){
   try{reclassify(index);set('grouped',1);db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}
  }
 }
+function fileStamp(path){
+ const stat=fs.statSync(path)
+ return stat.mtimeMs+'-'+stat.size
+}
 async function syncCodex(stats){
  const index=loadIndex()
  const {threads}=index
@@ -122,15 +135,15 @@ async function syncCodex(stats){
    const info={}
    let stamp,c
    try{
-    const stat=fs.statSync(full)
-    stamp=stat.mtimeMs+'-'+stat.size
+    stamp=fileStamp(full)
     if(get('SELECT stamp FROM files WHERE path=?',full)?.stamp===stamp){stats.same++;continue}
     c=await parseRolloutFile(full,threads,undefined,info)
    }catch(e){
-    issue(f.name,['EACCES','EPERM'].includes(e.code)?'没有读取权限':e.code==='ENOENT'?'文件已移动，请重新同步':full.endsWith('.zst')?'压缩文件读取失败':'文件读取失败')
+    // Reasons are keys; `list` renders them in the language of whoever reads the report.
+    issue(f.name,['EACCES','EPERM'].includes(e.code)?'issue.permission':e.code==='ENOENT'?'issue.moved':full.endsWith('.zst')?'issue.compressed':'issue.read')
     continue
    }
-   if(info.malformed||!info.recognized){issue(f.name,'记录格式不完整，请稍后重试');continue}
+   if(info.malformed||!info.recognized){issue(f.name,'issue.incomplete');continue}
    const group=index.classify(info.meta)
    if(group.bucket==='aux'&&group.label==='内部审核'){report.internal++;continue}
    if(!save(c,'codex',stats)){
@@ -144,13 +157,13 @@ async function syncCodex(stats){
    run('INSERT OR REPLACE INTO files VALUES(?,?)',full,stamp)
   }
  }
- if(!count)throw Error('这台电脑上还没有找到 Codex 记录。请先在 Codex 完成一次本地对话。')
+ if(!count)throw notice('error.noCodex')
  if(!index.warning&&threads.size)set('grouped',1)
  set('syncReport',JSON.stringify(stats))
 }
 function existing(stats){
  const file=join(homedir(),'.local','share','hstry','hstry.db')
- if(!fs.existsSync(file))throw Error('未找到原有 hstry 默认数据库。请直接同步 Codex 或导入导出包。')
+ if(!fs.existsSync(file))throw notice('error.noHstry')
  const old=new DatabaseSync(file,{readOnly:true})
  try{
   for(const c of old.prepare("SELECT * FROM conversations WHERE source_id IN ('codex','chatgpt','gemini')").iterate()){
@@ -170,11 +183,17 @@ function subset({source,star,query='',bucket='',project=''}){
  return {where:where.length?' WHERE '+where.join(' AND '):'',args}
 }
 function markdown(c){
- let content='# '+c.title+'\n\n'+profiles[c.source]+(c.category?' · '+c.category:'')+' · '+date(c.stamp)+'\n'
- for(const m of JSON.parse(c.notes))content+='\n## '+(m.role==='user'?'我':profiles[c.source])+(m.at?' · '+date(m.at):'')+'\n\n'+m.text+'\n'
+ const kind=categoryLabel(c.category)
+ let content='# '+c.title+'\n\n'+profiles[c.source]+(kind?' · '+kind:'')+' · '+date(c.stamp)+'\n'
+ for(const m of JSON.parse(c.notes))content+='\n## '+(m.role==='user'?t('me'):profiles[c.source])+(m.at?' · '+date(m.at):'')+'\n\n'+imageText(m.text)+'\n'
  return content
 }
-const date=n=>n?new Date(n).toLocaleString('zh-CN',{hour12:false}):'时间未知'
+const date=n=>formatDate(n,true)
+function readThread(id){
+ const row=get('SELECT * FROM entries WHERE id=?',id)
+ if(!row)throw notice('error.removed')
+ return {...row,category:categoryLabel(row.category),notes:JSON.parse(row.notes).map(m=>({...m,text:imageText(m.text)}))}
+}
 async function main(a){
  switch(a.action){
  case 'backup':return backup(db,a.path)
@@ -189,27 +208,34 @@ async function main(a){
   for(const row of all("SELECT source,count(*) AS n FROM entries WHERE bucket<>'aux' GROUP BY source"))counts[row.source]=row.n
   for(const row of all("SELECT bucket,count(*) AS n FROM entries WHERE source='codex' GROUP BY bucket"))counts[row.bucket]=row.n
   const projects=all("SELECT project,category,count(*) AS n FROM entries WHERE bucket='project' GROUP BY project ORDER BY max(stamp) DESC")
-  const syncReport=JSON.parse(pref('syncReport')||'null')
+  const stored=JSON.parse(pref('syncReport')||'null'),report=stored?.report
+  const syncReport=stored?{...stored,report:{...report,warning:report.warning?t(report.warning):'',issues:report.issues.map(i=>({...i,reason:t(i.reason)}))}}:null
   const rows=all('SELECT id,title,stamp,source,star,notes,category,bucket,project FROM entries'+where+' ORDER BY stamp '+(a.order?'ASC':'DESC')+',id LIMIT 60 OFFSET ?',...args,a.offset||0)
-  return {total,counts,projects,syncReport,rows:rows.map(({notes,...r})=>{
+  return {total,counts,projects:projects.map(p=>({...p,category:categoryLabel(p.category)})),syncReport,rows:rows.map(({notes,...r})=>{
    const items=JSON.parse(notes),q=a.query?.toLowerCase()
-   const t=items.find(m=>q&&m.text.toLowerCase().includes(q))?.text||items.at(-1).text
-   const i=q?Math.max(0,t.toLowerCase().indexOf(q)-28):0
-   return {...r,preview:(i?'…':'')+t.slice(i,i+Math.max(145,28+(q?.length||0))),n:items.length}
+   const text=items.find(m=>q&&m.text.toLowerCase().includes(q))?.text||items.at(-1).text
+   const i=q?Math.max(0,text.toLowerCase().indexOf(q)-28):0
+   return {...r,category:categoryLabel(r.category),preview:(i?'…':'')+text.slice(i,i+Math.max(145,28+(q?.length||0))),n:items.length}
   }),auto:pref('auto')==='1',last:Object.fromEntries(['codex','gemini','chatgpt'].map(k=>[k,Number(pref(k)||0)]))}
  }
- case 'read':{
-  const row=get('SELECT * FROM entries WHERE id=?',a.id)
-  if(!row)throw Error('对话已移除，请刷新列表。')
-  return {...row,notes:JSON.parse(row.notes)}
+ case 'createSession':{
+  const result=createSession(a.target,a.folder,readThread(a.id))
+  if(a.target==='codex'){
+   // Skip the unmodified copy on the next sync. Once continued it is a new conversation.
+   try{run('INSERT OR IGNORE INTO files VALUES(?,?)',result.file,fileStamp(result.file))}
+   catch{result.warning=t('error.duplicate')}
+  }
+  return result
  }
+ case 'read':return readThread(a.id)
  case 'star':run('UPDATE threads SET star=1-star WHERE id=?',a.id);return true
  case 'auto':set('auto',a.value?'1':'0');return true
  case 'export':{
   const {where,args}=subset(a)
   const rows=a.id?[get('SELECT * FROM entries WHERE id=?',a.id)]:db.prepare('SELECT * FROM entries'+where).iterate(...args)
+  if(a.format==='gemini')return writeGeminiExport(rows,a.path)
   let n=0
-  const path=a.id?a.path:fs.mkdtempSync(join(a.path,'拾页导出-'))
+  const path=a.id?a.path:fs.mkdtempSync(join(a.path,t('file.exportDir')))
   for(const row of rows){
    const out=a.id?path:join(path,profiles[row.source]+'-'+row.title.replace(/[\x00-\x1f/:*?"<>|\\]/g,'_').slice(0,46)+'-'+row.id.slice(0,10)+'.md')
    fs.writeFileSync(out,markdown(row),{flag:a.id?'w':'wx'})
@@ -224,15 +250,15 @@ async function main(a){
    if(a.action==='sync')await syncCodex(stats)
    else if(a.action==='existing')existing(stats)
    else for(const file of a.files){try{importFile(file,a.source,stats)}catch{stats.failed++}}
-   if(a.action!=='sync'&&!stats.added&&!stats.updated&&!stats.same)throw Error(a.source==='gemini'?'未识别到 Gemini 问答。请选择拾页插件生成的 gemini-conversations.json。':'未找到可用的问答。请确认平台和文件对应，或将 ZIP 解压后选择对话 JSON。')
+   if(a.action!=='sync'&&!stats.added&&!stats.updated&&!stats.same)throw notice(a.source==='gemini'?'error.noGemini':'error.noChats')
    if(a.action!=='existing')set(a.action==='sync'?'codex':a.source,Date.now())
    db.exec('COMMIT')
    return stats
   }catch(e){db.exec('ROLLBACK');throw e}
  }
- default: throw Error('操作不可用')
+ default: throw notice('error.unavailable')
  }
 }
 try{const data=await main(JSON.parse(fs.readFileSync(0,'utf8')));process.stdout.write(JSON.stringify({data}))}
-catch(e){process.stdout.write(JSON.stringify({error:/[\u4e00-\u9fff]/.test(e.message)&&!e.code?e.message:'处理失败，请检查文件权限和可用空间后重试。'}))}
+catch(e){process.stdout.write(JSON.stringify({error:e instanceof Notice?e.message:t('error.generic')}))}
 finally{db.close()}

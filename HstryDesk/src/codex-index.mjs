@@ -3,11 +3,24 @@ import {existsSync,readdirSync} from 'node:fs'
 import {homedir} from 'node:os'
 import {join,normalize,basename,sep} from 'node:path'
 import {createHash} from 'node:crypto'
+import {notice} from './ui/i18n.mjs'
 
-export const codexHome=process.env.SHIYE_CODEX||join(homedir(),'.codex')
+export const codexHome=process.env.SHIYE_CODEX||process.env.CODEX_HOME||join(homedir(),'.codex')
 const canonical=path=>path?normalize(path).normalize('NFC').replace(/[\\/]+$/,''):''
 const key=value=>createHash('sha256').update(value).digest('hex').slice(0,32)
 export const archiveId=id=>key('codex:'+id)
+export function codexThreadUrl(id){
+ if(typeof id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))throw notice('codex.invalidId')
+ return 'codex://threads/'+id
+}
+
+export function originalCodexUrl(id,{threads,warning}=loadIndex()){
+ if(warning)throw notice(warning)
+ for(const thread of threads.values()){
+  if(!thread.archived&&archiveId(thread.id)===id)return codexThreadUrl(thread.id)
+ }
+ throw notice('codex.originalMissing')
+}
 
 export function loadIndex(){
  const threads=new Map(),projects=new Map(),roots=[]
@@ -18,7 +31,7 @@ export function loadIndex(){
    db=new DatabaseSync(join(codexHome,file),{readOnly:true})
    db.exec('PRAGMA busy_timeout=2000; BEGIN')
    const columns=db.prepare('PRAGMA table_info(threads)').all().map(c=>c.name)
-   const fields=['id','title','name','source','thread_source','project_id','cwd'].filter(k=>columns.includes(k))
+   const fields=['id','title','name','source','thread_source','project_id','cwd','archived'].filter(k=>columns.includes(k))
    for(const t of db.prepare('SELECT '+fields.join(',')+' FROM threads').iterate())threads.set(t.id,t)
    const tables=new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r=>r.name))
    if(tables.has('projects')){
@@ -31,7 +44,7 @@ export function loadIndex(){
     }
     roots.sort((a,b)=>b.path.length-a.path.length)
    }
-  }catch{warning='暂时无法读取完整的 Codex 项目列表，请稍后再同步。'}
+  }catch{warning='codex.indexWarning'} // a key; the engine renders it per language
   finally{db?.close()}
  }
  function classify(meta){

@@ -1,41 +1,76 @@
 import {syncGemini} from './providers/gemini.js'
 import {collect} from './collect.js'
-const el=id=>document.getElementById(id)
-const start=el('start'),stop=el('stop'),save=el('save'),bar=el('progress')
-let stopping=false
-function show(title,message){
- el('heading').textContent=title
- el('status').textContent=message
+// Messages come from _locales and follow the browser's UI language, English by default, until the visitor
+// picks another one here. chrome.i18n only serves the browser locale, so the other catalog is fetched.
+const browser=chrome.i18n.getUILanguage().toLowerCase().startsWith('zh')?'zh_CN':'en'
+const catalogs={}
+let lang=localStorage.getItem('lang')||browser
+async function use(code){
+ const catalog=await (await fetch(chrome.runtime.getURL('_locales/'+code+'/messages.json'))).json()
+ catalogs[code]=Object.fromEntries(Object.entries(catalog).map(([k,v])=>[k,v.message]))
+ lang=code
 }
-stop.onclick=()=>{stopping=true;stop.disabled=true;show('正在停止','等待当前请求结束，已完成的批次仍可下载。')}
+function t(key,subs){
+ const message=catalogs[lang]?.[key]??chrome.i18n.getMessage(key)
+ return subs?message.replace(/\$(\$|\d)/g,(_,c)=>c==='$'?'$':String(subs[Number(c)-1]??'')):message
+}
+const el=id=>document.getElementById(id)
+const start=el('start'),stop=el('stop'),save=el('save'),bar=el('progress'),langButton=el('lang')
+let stopping=false,again=false,status
+function show(title,body,subs){
+ status={title,body,subs}
+ el('heading').textContent=t(title,subs)
+ el('status').textContent=t(body,subs)
+}
+function apply(){
+ document.documentElement.lang=lang==='zh_CN'?'zh-CN':'en'
+ document.title=t('title')
+ for(const el of document.querySelectorAll('[data-i18n]'))el.textContent=t(el.dataset.i18n)
+ for(const el of document.querySelectorAll('[data-i18n-aria]'))el.setAttribute('aria-label',t(el.dataset.i18nAria))
+ start.textContent=again?t('again'):t('start')
+ langButton.textContent=lang==='en'?t('switchToZh'):t('switchToEn')
+ langButton.lang=lang==='en'?'zh-CN':'en'
+ if(status)show(status.title,status.body,status.subs)
+}
+langButton.onclick=async()=>{
+ langButton.disabled=true
+ try{
+  await use(lang==='en'?'zh_CN':'en')
+  localStorage.setItem('lang',lang)
+  apply()
+ }finally{langButton.disabled=false}
+}
+stop.onclick=()=>{stopping=true;stop.disabled=true;show('stopping','stoppingBody')}
 start.onclick=async()=>{
  if(save.hasAttribute('href')){URL.revokeObjectURL(save.href);save.removeAttribute('href')}
  start.hidden=save.hidden=true
  bar.hidden=stop.hidden=stop.disabled=stopping=false
  bar.removeAttribute('value')
- show('正在读取会话列表','请保持此页打开。')
+ show('readingList','keepOpen')
  const result=await collect(syncGemini,{
   stopped:()=>stopping,
   progress({detected,processed}){
    if(!detected)return
    bar.max=detected;bar.value=processed
-   show('正在读取对话','已检查 '+processed+' / '+detected+' 条会话。')
+   show('reading','progress',[processed,detected])
   }
  })
  stop.hidden=bar.hidden=true
- start.hidden=false;start.textContent='重新读取'
+ start.hidden=false;again=true
  const {conversations,detected,failures,error}=result
  const n=conversations.length
  start.classList.toggle('again',!!n)
  if(!n){
-  if(stopping)show('已停止','还没有完整批次可下载。')
-  else if(error==='login')show('请先登录 Gemini','在同一浏览器打开 Gemini 并登录，再回到这里重试。')
-  else if(error||failures)show('读取未完成','请确认 Gemini 网页能正常打开。确认已登录且能看到历史记录后，请稍后重试。')
-  else show('未读到文字对话','请核对默认账号和历史记录。若网页上有对话，可能是接口变化导致插件无法读取。')
+  if(stopping)show('stopped','stoppedBody')
+  else if(error==='login')show('loginTitle','loginBody')
+  else if(error||failures)show('incompleteTitle','incompleteBody')
+  else show('noneTitle','noneBody')
   return
  }
  const partial=stopping||error||n<detected
- show(partial?'仅部分会话可下载':'可以下载了','检测到 '+detected+' 条会话，已整理 '+n+' 条。'+(partial?'未完成或没有文字的会话未包含在文件中。请先下载已读部分，稍后可重试。':'请下载文件，再回到拾页导入。'))
+ show(partial?'partialTitle':'readyTitle',partial?'readyPartial':'readyDone',[detected,n])
  save.href=URL.createObjectURL(new Blob([JSON.stringify({conversations})],{type:'application/json'}))
  save.hidden=false;save.focus()
 }
+if(lang!==browser)await use(lang)
+apply()

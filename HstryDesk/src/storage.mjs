@@ -3,11 +3,13 @@ import {join,isAbsolute} from 'node:path'
 import {homedir} from 'node:os'
 import {randomUUID} from 'node:crypto'
 import {DatabaseSync} from 'node:sqlite'
+import {notice,normalize} from './ui/i18n.mjs'
 
 const home=process.env.SHIYE_LIBRARY || (process.platform==='win32'?join(process.env.LOCALAPPDATA||join(homedir(),'AppData','Local'),'ShiyeDesk'):join(homedir(),'Library','Application Support','ShiyeDesk'))
 const pointer=join(home,'storage.json')
 const filename='archive.sqlite'
-export const missing='无法打开档案。请接回存储设备，检查文件位置和读写权限后重试。'
+// Errors for the user are `Notice`s; `missing` is the key of the one every caller shares.
+export const missing='storage.missing'
 
 export function location(){
  let folder=home,custom=false
@@ -17,7 +19,7 @@ export function location(){
   folder=config.folder
   custom=true
  }catch(e){
-  if(e.code!=='ENOENT')throw Error('存储设置无法读取，请检查 ShiyeDesk 中的 storage.json。')
+  if(e.code!=='ENOENT')throw notice('storage.configUnreadable')
  }
  const file=join(folder,filename)
  let available=false
@@ -30,39 +32,39 @@ export function location(){
 }
 export function openArchive(){
  const place=location()
- if(place.custom&&!place.available)throw Error(missing)
+ if(place.custom&&!place.available)throw notice(missing)
  if(!place.custom)fs.mkdirSync(home,{recursive:true,mode:0o700})
  // Do not let SQLite silently create an empty replacement on a disconnected drive.
  const db=new DatabaseSync(place.file)
- if(place.custom&&!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='threads'").get()){db.close();throw Error(missing)}
+ if(place.custom&&!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='threads'").get()){db.close();throw notice(missing)}
  return db
 }
 function checkTarget(folder){
  const target=join(folder,filename)
- if(!fs.statSync(folder).isDirectory())throw Error('请选择文件夹。')
+ if(!fs.statSync(folder).isDirectory())throw notice('storage.chooseFolder')
  for(const suffix of ['','-wal','-shm','-journal']){
-  if(fs.lstatSync(target+suffix,{throwIfNoEntry:false}))throw Error('这里已有同名档案。为避免覆盖，请新建一个文件夹。')
+  if(fs.lstatSync(target+suffix,{throwIfNoEntry:false}))throw notice('storage.exists')
  }
  fs.accessSync(folder,fs.constants.W_OK)
  return target
 }
 export function candidate(folder){
  const place=location()
- if(!place.available)throw Error(missing)
+ if(!place.available)throw notice(missing)
  try{
   const actual=fs.realpathSync(folder)
-  if(actual===fs.realpathSync(place.folder))throw Error('已经在使用这个文件夹。')
+  if(actual===fs.realpathSync(place.folder))throw notice('storage.sameFolder')
   return {from:place.file,folder:actual,file:checkTarget(actual),id:randomUUID()}
- }catch(e){if(e.code)throw Error('无法写入所选文件夹，请检查权限或选择其他位置。');throw e}
+ }catch(e){if(e.code)throw notice('storage.notWritable');throw e}
 }
 const counts=db=>['threads','files','prefs','codex_groups'].map(t=>db.prepare('SELECT count(*) AS n FROM '+t).get().n)
 export function relocate(db,choice){
  const current=location()
- if(!current.available||current.file!==choice.from)throw Error('原存储位置已变更或不可用，请重新选择。')
+ if(!current.available||current.file!==choice.from)throw notice('storage.moved')
  const tmp=pointer+'.'+randomUUID()+'.tmp'
  let created=false
  try{
-  if(fs.realpathSync(choice.folder)!==choice.folder||checkTarget(choice.folder)!==choice.file)throw Error('文件夹已更改，请重新选择。')
+  if(fs.realpathSync(choice.folder)!==choice.folder||checkTarget(choice.folder)!==choice.file)throw notice('storage.folderChanged')
   fs.closeSync(fs.openSync(choice.file,'wx',0o600))
   created=true
   // SQLite includes committed changes still in the WAL in this snapshot.
@@ -72,7 +74,7 @@ export function relocate(db,choice){
   try{
    copy.exec('PRAGMA journal_mode=WAL; BEGIN IMMEDIATE')
    const copied=counts(copy)
-   if(copy.prepare('PRAGMA quick_check').get().quick_check!=='ok'||String(copied)!==String(counts(db)))throw Error('新档案校验失败，仍使用原位置。')
+   if(copy.prepare('PRAGMA quick_check').get().quick_check!=='ok'||String(copied)!==String(counts(db)))throw notice('storage.verifyFailed')
    copy.exec('COMMIT')
    n=copied[0]
   }finally{copy.close()}
@@ -82,7 +84,7 @@ export function relocate(db,choice){
  }catch(e){
   if(created)try{fs.unlinkSync(choice.file)}catch{}
   try{fs.unlinkSync(tmp)}catch{}
-  if(e.code)throw Error('未能切换位置，请检查文件夹权限和剩余空间。原档案已保留。')
+  if(e.code)throw notice('storage.moveFailed')
   throw e
  }
 }
@@ -110,4 +112,20 @@ export function panelLayout(update){
   }finally{fs.rmSync(tmp,{force:true})}
  }
  return data
+}
+
+// The interface language is a device preference too, so the launcher and the browser agree on it.
+export function language(update){
+ const file=join(home,'language.json')
+ let lang
+ try{lang=normalize(JSON.parse(fs.readFileSync(file,'utf8')).lang)}catch{}
+ if(update===undefined||normalize(update)===lang)return lang||'en'
+ lang=normalize(update)
+ fs.mkdirSync(home,{recursive:true,mode:0o700})
+ const tmp=file+'.'+randomUUID()+'.tmp'
+ try{
+  fs.writeFileSync(tmp,JSON.stringify({lang}),{mode:0o600,flag:'wx'})
+  fs.renameSync(tmp,file)
+ }finally{fs.rmSync(tmp,{force:true})}
+ return lang
 }

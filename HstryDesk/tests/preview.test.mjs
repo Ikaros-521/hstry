@@ -21,7 +21,7 @@ test('Pipe tables keep columns, alignment, empty cells, breaks and inline markup
 
 test('Chinese emphasis, nested lists, tasks, quotes and literal code stay distinct',()=>{
  const html=preview('## 清单\n\n**注意：**请确认**“包装”**后再发货\n\n3. 项目\n   - [x] 核对\n   - [ ] 预约\n\n> ~~暂缓~~ *恢复*\n\n---\n\n~~~html\n<b>**内容**</b>\n~~~')
- for(const part of ['<h2>清单</h2>','<strong>注意：</strong>请确认<strong>“包装”</strong>','<ol start="3">','<ul>','disabled aria-label="任务状态" checked','<blockquote>','<s>暂缓</s>','<em>恢复</em>','<hr>','<code>&lt;b&gt;**内容**&lt;/b&gt;'])assert.ok(html.includes(part),part)
+ for(const part of ['<h2>清单</h2>','<strong>注意：</strong>请确认<strong>“包装”</strong>','<ol start="3">','<ul>','disabled aria-label="Task state" checked','<blockquote>','<s>暂缓</s>','<em>恢复</em>','<hr>','<code>&lt;b&gt;**内容**&lt;/b&gt;'])assert.ok(html.includes(part),part)
  assert.match(preview('`<br>` 和 `**内容**`'),/<code>&lt;br&gt;<\/code> 和 <code>\*\*内容\*\*<\/code>/)
 })
 
@@ -36,7 +36,7 @@ test('Highlights touch text and code without changing tags, links or HTML escape
 test('No active HTML or automatic external image requests from archived messages',()=>{
  const html=preview('<img src="x"> <br onclick="x"> <script>invalid</script>\n\n![样图](https://example.com/image) [打开](javascript:invalid) [本地](file:///private/test)')
  assert.doesNotMatch(html,/<(?:img|script|br|a)\b/)
- assert.match(html,/图片 · 样图/)
+ assert.match(html,/\[Image\] · 样图/)
  assert.match(html,/&lt;script&gt;/)
 })
 

@@ -305,3 +305,19 @@ dialog:has(.guide){width:618px}
 }
 .markdown .path-ref{display:inline;min-height:0;padding:0 2px;white-space:normal;text-align:inherit;color:var(--indigo);font:inherit;overflow-wrap:anywhere;border-radius:4px;text-decoration:underline dotted;text-underline-offset:3px}
 .markdown .path-ref svg{display:inline;width:14px;height:14px;vertical-align:-2px;margin-left:3px}
+
+.tools .continue-in{padding:0 8px;gap:5px;min-height:35px}
+.session-target{display:flex;gap:4px;background:var(--ghost);padding:4px;border-radius:12px;margin:16px 0}
+.session-target button{flex:1;color:var(--soft)}
+.session-target button[aria-pressed=true]{background:var(--paper);color:var(--indigo);box-shadow:0 1px 4px #24275320;font-weight:600}
+.transfer summary{font-size:13px;color:var(--indigo);cursor:pointer;margin:10px 0}
+.transfer footer{flex-wrap:wrap}
+
+.gemini-options a,.gemini-options .tutorialLink{color:var(--indigo);font-size:14px}
+.gemini-options a svg{display:inline-block;width:14px;vertical-align:middle;margin-left:3px}
+.gemini-options .tutorialLink{min-height:0;padding:0 3px;text-decoration:underline}
+.gemini-options fieldset{border:1px solid var(--line);border-radius:12px;padding:6px 14px 14px;margin:12px 0}
+.gemini-options label,.gemini-options legend{font-size:14px;font-weight:550}
+.gemini-options textarea{display:block;width:100%;padding:9px 12px;font:inherit;font-size:14px;line-height:1.55;color:var(--ink);border:1px solid var(--line);background:var(--ghost);border-radius:8px;margin:4px 0 9px;resize:vertical}
+.gemini-options textarea:focus{outline:2px solid var(--focus);background:white}
+@media(max-width:540px){.session-target{flex-wrap:wrap}.session-target button{padding:0 6px;font-size:13px}}

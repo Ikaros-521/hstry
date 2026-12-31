@@ -2,6 +2,7 @@ import {execFile,execFileSync} from 'node:child_process'
 import {join} from 'node:path'
 import {promisify} from 'node:util'
 import fs from 'node:fs'
+import {t} from './ui/i18n.mjs'
 
 export const win=process.platform==='win32'
 const system=process.env.SystemRoot||'C:\\Windows'
@@ -12,14 +13,19 @@ function script(code){
  return ['-NoProfile','-NonInteractive','-STA','-EncodedCommand',Buffer.from(setup+code,'utf16le').toString('base64')]
 }
 const opts=(vars={})=>({windowsHide:true,timeout:300000,env:{...process.env,...vars}})
-export async function chooseDirectory(){
+export async function chooseDirectory(project=false){
  const result=await run(exe,script(`
  Add-Type -AssemblyName System.Windows.Forms
  $dialog=New-Object System.Windows.Forms.FolderBrowserDialog
- $dialog.Description='选择拾页的存储位置'
+ $dialog.Description=$env:SHIYE_PROMPT
  if($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){[Console]::Write($dialog.SelectedPath)}
- $dialog.Dispose()`),opts())
+ $dialog.Dispose()`),opts({SHIYE_PROMPT:t(project?'win.pickProject':'win.pickStorage')}))
  return result.stdout
+}
+export function openSession(cwd,command){
+ return run(exe,script(`
+ Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WorkingDirectory $env:SHIYE_PROJECT -ArgumentList @('-NoExit','-Command',$env:SHIYE_RESUME)
+ `),opts({SHIYE_PROJECT:cwd,SHIYE_RESUME:command}))
 }
 export function showFile(file){
  return run(join(system,'explorer.exe'),['/select,',file],opts()).catch(e=>{if(e.code!==1)throw e})
@@ -50,6 +56,6 @@ export function jsonEntries(file,source){
    $n++
   }
  }finally{$archive.Dispose()}
- `),opts({SHIYE_ZIP:file,SHIYE_DIR:dir,SHIYE_FILTER:source==='chatgpt'?'^conversations(?:[-_][0-9]+)?[.]json$':'^(?:MyActivity|我的活动记录|gemini-conversations)[.]json$'}))
+ `),opts({SHIYE_ZIP:file,SHIYE_DIR:dir,SHIYE_FILTER:source==='chatgpt'?'^conversations(?:[-_][0-9]+)?[.]json$':'^(?:My ?Activity|我的活动(?:记录)?|gemini-conversations)[.]json$'}))
  return fs.readdirSync(dir).map(f=>join(dir,f))
 }

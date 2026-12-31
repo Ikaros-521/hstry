@@ -48,9 +48,9 @@ test('portable migration preserves all four tables, previews safely and rolls ba
  const before=snapshot(target)
  const bad=join(root,'damaged.shiye')
  fs.writeFileSync(bad,fs.readFileSync(path).subarray(0,-6))
- assert.match(invoke(target,'inspect',{path:bad}).error,/备份/)
- assert.match(invoke(target,'restore',{path:bad,digest}).error,/备份/)
- assert.match(invoke(target,'restore',{path,digest:'0'.repeat(64)}).error,/文件已变化/)
+ assert.match(invoke(target,'inspect',{path:bad}).error,/incomplete or malformed/)
+ assert.match(invoke(target,'restore',{path:bad,digest}).error,/incomplete or malformed/)
+ assert.match(invoke(target,'restore',{path,digest:'0'.repeat(64)}).error,/has changed/)
  assert.deepEqual(snapshot(target),before)
  const {previous}=invoke(target,'restore',{path,digest}).data
  assert(fs.existsSync(previous))

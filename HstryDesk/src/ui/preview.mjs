@@ -1,4 +1,5 @@
 import markdownIt from './markdown-it.mjs'
+import {t} from './i18n.mjs'
 
 // Archive messages are untrusted. Keep HTML disabled, including inside tables.
 const md=markdownIt({html:false,breaks:true,linkify:true})
@@ -109,7 +110,7 @@ rules.fence=rules.code_block=(tokens,i,options,env)=>{
 }
 rules.path_open=(tokens,i)=>{
  const path=escape(tokens[i].content)
- return path?'<button type="button" class="path-ref" data-do="copyPath" data-path="'+path+'" title="点击复制路径 · '+path+'">':''
+ return path?'<button type="button" class="path-ref" data-do="copyPath" data-path="'+path+'" title="'+t('preview.copyPath')+' · '+path+'">':''
 }
 rules.path_close=(tokens,i)=>tokens[i].content?'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h2"/></svg></button>':''
 rules.link_open=(tokens,i,options,env,self)=>{
@@ -120,7 +121,7 @@ rules.link_open=(tokens,i,options,env,self)=>{
 // Do not request remote images when opening or searching a saved conversation.
 rules.image=(tokens,i,options,env,self)=>{
  const alt=self.renderInlineAsText(tokens[i].children,options,env)
- return '<span class="image-alt">[图片'+(alt?' · '+env.mark(alt):'')+']</span>'
+ return '<span class="image-alt">'+t('image')+(alt?' · '+env.mark(alt):'')+'</span>'
 }
 md.inline.ruler.before('html_inline','line_break',(state,silent)=>{
  if(state.src[state.pos]!=='<')return false
@@ -176,7 +177,7 @@ md.core.ruler.before('inline','code_pipes',({src,tokens})=>{
  }
 })
 
-rules.table_open=()=>'<div class="table-scroll" tabindex="0" role="region" aria-label="表格"><table>\n'
+rules.table_open=()=>'<div class="table-scroll" tabindex="0" role="region" aria-label="'+t('preview.table')+'"><table>\n'
 rules.table_close=()=>'</table></div>\n'
 // The local service blocks inline styles. Translate alignment into CSS classes.
 rules.th_open=rules.td_open=(tokens,i)=>{
@@ -198,7 +199,7 @@ md.core.ruler.after('inline','task_boxes',({tokens,Token})=>{
   tokens[i-2].attrSet('class','task')
  }
 })
-rules.task_box=(tokens,i)=>'<input type="checkbox" disabled aria-label="任务状态"'+(tokens[i].checked?' checked':'')+'> '
+rules.task_box=(tokens,i)=>'<input type="checkbox" disabled aria-label="'+t('preview.task')+'"'+(tokens[i].checked?' checked':'')+'> '
 
 export function preview(text,mark=escape){
  try{return md.render(text,{mark})}

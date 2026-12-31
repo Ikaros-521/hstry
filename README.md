@@ -1,5 +1,7 @@
 # hstry
 
+English | [简体中文](README.zh-CN.md)
+
 One searchable SQLite database for your AI chat history. Imports conversations from coding agents (Claude Code, Codex, Pi, Cursor, Aider, ...) and web apps (ChatGPT, Claude, Gemini, Perplexity), with full-text search, export, and cross-agent session resume.
 
 ## Installation
@@ -216,6 +218,17 @@ default_agent = "pi"
 ```
 
 See `examples/config.toml` for all options.
+
+## HstryDesk
+
+`HstryDesk/` is **Shiye (拾页)**, a desktop app for colleagues who do not use a terminal: double-click to launch, then search and read archived conversations from the home screen. Sync and import live in the sidebar, and the app bundles its own Node runtime and the hstry parsers, so there is nothing to configure or install.
+
+- **Sources**: Codex (one-click sync of local sessions, optional auto-sync every 5 minutes), ChatGPT (export ZIP or JSON), Gemini (browser extension JSON, Google Takeout JSON, or pasted Q&A)
+- **Reading**: full-text search with highlighted matches, favorites, Markdown/ZIP export and a Gemini import package
+- **Moving**: full backup and restore (`.shiye`), a changeable storage location, and session resume into Codex, Claude Code or the Gemini app
+- **Platforms**: macOS (Apple Silicon launcher) and Windows x64
+
+The interface is English by default and switches to 简体中文 from the sidebar; the choice is remembered per device. Build with `HstryDesk/build.sh` (macOS) or `HstryDesk/build-windows.py` (Windows); its tests run with `node --test HstryDesk/tests/*.test.mjs`.
 
 ## Development
 

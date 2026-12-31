@@ -1,4 +1,5 @@
 // The navigation becomes a drawer on tablets. Phones keep the existing list/detail flow.
+import {t} from './i18n.mjs'
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,Math.round(n)))
 export function dimensions(width,prefs){
  const desktop=width>945,split=width>725
@@ -32,7 +33,7 @@ export function setupPanels(request,toast){
   for(const b of buttons){
    const pane=b.dataset.pane
    b.hidden=pane==='nav'?!desktop:empty
-   b.title=(layout[pane]?'收起':'展开')+b.dataset.label
+   b.title=t(layout[pane]?'panels.collapse':'panels.expand',{label:t('panels.'+pane)})
    b.setAttribute('aria-label',b.title)
    b.setAttribute('aria-expanded',String(layout[pane]))
   }
@@ -42,12 +43,12 @@ export function setupPanels(request,toast){
    if(bar.hidden)continue
    bar.setAttribute('aria-valuemax',layout[key+'Max'])
    bar.setAttribute('aria-valuenow',layout[key+'Width'])
-   bar.setAttribute('aria-valuetext',layout[key+'Width']+' 像素')
+   bar.setAttribute('aria-valuetext',t('panels.pixels',{n:layout[key+'Width']}))
   }
  }
  function save(){
   changed=true
-  request('layout',{layout:prefs}).catch(()=>toast('未能保存布局，本次调整仍然有效。','error'))
+  request('layout',{layout:prefs}).catch(()=>toast(t('panels.unsaved'),'error'))
  }
  function toggle(key){
   const field=fields[key]
@@ -101,6 +102,7 @@ export function setupPanels(request,toast){
  }).catch(()=>{})
  return {
   setEmpty(value){empty=value;draw()},
+  redraw:draw,
   reveal(key){if(layout.split&&prefs[fields[key]])toggle(key)}
  }
 }

@@ -5,6 +5,7 @@ import {createGzip,createGunzip} from 'node:zlib'
 import {pipeline} from 'node:stream/promises'
 import {StringDecoder} from 'node:string_decoder'
 import {location} from './storage.mjs'
+import {t,notice} from './ui/i18n.mjs'
 
 // A portable stream of data only. Never open uploaded files as databases or execute their SQL.
 const tables={
@@ -13,8 +14,8 @@ const tables={
  files:['path','stamp'],
  prefs:['k','v']
 }
-const invalid='备份不完整或格式错误。请使用拾页导出的 .shiye 文件。'
-const check=ok=>{if(!ok)throw Error(invalid)}
+const invalid='backup.invalid'
+const check=ok=>{if(!ok)throw notice(invalid)}
 const count=n=>Number.isSafeInteger(n)&&n>=0
 const text=s=>typeof s==='string'
 const isId=s=>text(s)&&/^[a-f0-9]{32}$/.test(s)
@@ -59,7 +60,7 @@ function* lines(db){
   const line=JSON.stringify(item)+'\n'
   const bytes=Buffer.byteLength(line)
   size+=bytes
-  if(bytes>maxLine||size>maxBytes-1024)throw Error('档案超出当前备份容量，请联系维护人员。')
+  if(bytes>maxLine||size>maxBytes-1024)throw notice('backup.tooLarge')
   hash.update(line)
   return line
  }
@@ -97,7 +98,7 @@ export async function inspect(file,insert){
   check(Array.isArray(item))
   if(first){
    check(item[0]==='ShiyeDesk'&&count(item[2])&&item[2]<=8640000000000000)
-   if(item[1]!==1)throw Error('当前版本无法读取这份备份，请使用新版拾页。')
+   if(item[1]!==1)throw notice('backup.version')
    first=false;summary.created=item[2]
   }else if(item[0]==='end'){
    summary.digest=hash.digest('hex')
@@ -123,9 +124,9 @@ export async function inspect(file,insert){
   check(done&&!tail&&!decoder.end())
   return {...summary,projects:projects.size}
  }catch(e){
-  if(e.code==='ERR_SQLITE_ERROR')throw Error('无法写入，请检查磁盘空间和权限。')
-  if(e.message.startsWith('当前版本'))throw e
-  throw Error(invalid)
+  if(e.code==='ERR_SQLITE_ERROR')throw notice('backup.writeFailed')
+  if(e.key==='backup.version')throw e
+  throw notice(invalid)
  }
 }
 export async function restore(db,file,digest){
@@ -134,8 +135,8 @@ export async function restore(db,file,digest){
  try{
   let previous=''
   if(db.prepare('SELECT 1 FROM threads UNION ALL SELECT 1 FROM prefs UNION ALL SELECT 1 FROM files LIMIT 1').get()){
-   previous=join(location().folder,'拾页-恢复前-'+new Date().toISOString().slice(0,19).replace(/:/g,'-')+'-'+randomUUID().slice(0,8)+'.shiye')
-   try{await writeSnapshot(db,previous)}catch{throw Error('无法保存恢复前的备份，已取消恢复。请检查档案目录和可用空间。')}
+   previous=join(location().folder,t('migration.preRestoreFile')+new Date().toISOString().slice(0,19).replace(/:/g,'-')+'-'+randomUUID().slice(0,8)+'.shiye')
+   try{await writeSnapshot(db,previous)}catch{throw notice('backup.preFailed')}
   }
   const insert={}
   for(const [table,cols] of Object.entries(tables)){
@@ -143,7 +144,7 @@ export async function restore(db,file,digest){
    insert[table]=db.prepare('INSERT INTO '+table+' ('+cols.join(',')+') VALUES ('+cols.map(()=>'?').join(',')+')')
   }
   const result=await inspect(file,insert)
-  if(result.digest!==digest)throw Error('文件已变化，请重新选择并确认备份。')
+  if(result.digest!==digest)throw notice('backup.changed')
   check(db.prepare('PRAGMA quick_check').get().quick_check==='ok')
   db.exec('COMMIT')
   return {...result,previous}
