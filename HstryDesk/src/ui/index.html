@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>拾页 · AI 对话档案</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<aside id="navigation">
+ <div class="brand"><img src="/icon.svg" alt=""><strong>拾页</strong><span>对话档案</span></div>
+ <button class="primary add" data-do="add" data-icon="plus">添加对话</button>
+ <div class="scopes">
+ <nav aria-label="对话范围" id="folders"></nav>
+ <h2>对话来源</h2>
+ <nav aria-label="按平台筛选" id="sources"></nav>
+ <div id="classification" hidden>
+  <h2>Codex 分类</h2>
+  <nav aria-label="按会话类型和项目筛选" id="groups"></nav>
+ </div>
+ </div>
+ <div class="foot">
+ <div class="sync-line"><button data-do="sync" data-icon="sync">同步 Codex</button><button class="square" data-do="report" data-icon="report" title="上次同步详情" aria-label="上次同步详情" hidden></button></div>
+ <button data-do="settings" data-icon="settings">数据与设置</button>
+ <button data-do="migration" data-icon="archive">备份与迁移</button>
+ <button class="local" data-do="location" data-icon="folder">存储位置</button>
+ </div>
+</aside>
+<div class="divider" data-resize="nav" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整侧栏宽度" aria-controls="navigation" aria-valuemin="190" title="左右拖动调整侧栏宽度，双击恢复默认宽度" hidden></div>
+<div class="scrim" data-do="menu"></div>
+<main>
+ <header>
+  <button class="square toggle" aria-label="打开侧栏" data-do="menu" data-icon="menu"></button>
+  <div class="panels" role="group" aria-label="显示或收起分栏" hidden>
+   <button class="square" data-pane="nav" data-label="侧栏" aria-controls="navigation" data-icon="panelLeft"></button>
+   <button class="square" data-pane="list" data-label="对话列表" aria-controls="library" data-icon="panelCenter"></button>
+   <button class="square" data-pane="reader" data-label="阅读区" aria-controls="reader" data-icon="panelRight"></button>
+  </div>
+  <label class="search"><span data-icon="search"></span><input id="query" type="search" maxlength="250" autocomplete="off" placeholder="搜索标题或对话内容" aria-label="搜索标题或对话内容"><kbd>⌘ K</kbd></label>
+  <button class="manual" data-do="help" data-icon="help" aria-label="使用教程" title="使用教程"><span>使用教程</span></button>
+  <button class="secondary" data-do="bulk" aria-label="批量导出" data-icon="export" id="bulk">批量导出</button>
+ </header>
+ <div id="workspace">
+  <section id="library">
+   <div class="bar"><h1 id="name">全部对话</h1><span id="total"></span><button id="sort" data-do="sort" data-icon="sort">最新优先</button></div>
+   <p id="groupNote" hidden>包括 AI 创建的会话、子任务、自动任务和以前保存的内部审核。默认搜索不含这些记录。</p>
+   <div id="list"></div>
+  </section>
+  <div class="divider" data-resize="list" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整对话列表宽度" aria-controls="library" aria-valuemin="260" title="左右拖动调整对话列表宽度，双击恢复默认宽度" hidden></div>
+  <article id="reader"></article>
+  <section id="empty" hidden></section>
+ </div>
+</main>
+<dialog id="modal" aria-labelledby="dialogTitle"></dialog>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<input id="backupPicker" type="file" accept=".shiye" hidden>
+<input id="picker" type="file" accept=".zip,.json" multiple hidden>
+</body>
+</html>
