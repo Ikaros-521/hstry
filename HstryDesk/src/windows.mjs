@@ -42,6 +42,8 @@ export function zipFolder(dir,out){
 // Extract only recognised JSON entries. Never use an archive path as a destination.
 export function jsonEntries(file,source){
  const dir=join(file,'..','entries')
+ // Re-importing the same archive must not collide with leftovers of the previous run.
+ fs.rmSync(dir,{recursive:true,force:true})
  fs.mkdirSync(dir)
  execFileSync(exe,script(`
  Add-Type -AssemblyName System.IO.Compression.FileSystem
