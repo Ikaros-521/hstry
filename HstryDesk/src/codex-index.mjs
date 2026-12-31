@@ -6,7 +6,15 @@ import {createHash} from 'node:crypto'
 import {notice} from './ui/i18n.mjs'
 
 export const codexHome=process.env.SHIYE_CODEX||process.env.CODEX_HOME||join(homedir(),'.codex')
-const canonical=path=>path?normalize(path).normalize('NFC').replace(/[\\/]+$/,''):''
+const win=process.platform==='win32'
+// Codex on Windows stores a thread's cwd verbatim (\\?\C:\dir, \\?\UNC\server\share) while project roots are plain; NTFS names ignore case too.
+const canonical=path=>{
+ if(!path)return ''
+ const p=normalize(path).normalize('NFC')
+ return (win?p.replace(/^\\\\\?\\UNC\\/i,'\\\\').replace(/^\\\\\?\\/,''):p).replace(/[\\/]+$/,'')
+}
+// Comparison form only; the stored root keeps its case so group keys and labels stay stable.
+const fold=p=>win?p.toUpperCase():p
 const key=value=>createHash('sha256').update(value).digest('hex').slice(0,32)
 export const archiveId=id=>key('codex:'+id)
 export function codexThreadUrl(id){
@@ -40,9 +48,9 @@ export function loadIndex(){
    if(tables.has('project_roots')){
     for(const r of db.prepare('SELECT project_id,path FROM project_roots').iterate()){
      const path=canonical(r.path),p=projects.get(r.project_id)
-     if(path&&p){roots.push({path,p});p.root??=path}
+     if(path&&p){roots.push({path,fold:fold(path),p});p.root??=path}
     }
-    roots.sort((a,b)=>b.path.length-a.path.length)
+    roots.sort((a,b)=>b.fold.length-a.fold.length)
    }
   }catch{warning='codex.indexWarning'} // a key; the engine renders it per language
   finally{db?.close()}
@@ -56,8 +64,8 @@ export function loadIndex(){
    type==='automation'?'自动任务':type==='agent_created_thread'?'AI 创建的会话':
    type==='subagent'||source?.subagent?'子任务':''
   if(aux)return {bucket:'aux',project:'',label:aux}
-  const cwd=canonical(t?.cwd||meta?.cwd)
-  const project=projects.get(t?.project_id)||roots.find(r=>cwd===r.path||cwd.startsWith(r.path+sep))?.p
+  const cwd=fold(canonical(t?.cwd||meta?.cwd))
+  const project=projects.get(t?.project_id)||roots.find(r=>cwd===r.fold||cwd.startsWith(r.fold+sep))?.p
   if(project)return {bucket:'project',project:key(project.root||project.id),label:project.name||basename(project.root||'')||'未命名项目'}
   return {bucket:'plain',project:'',label:'普通会话'}
  }
