@@ -9,6 +9,7 @@ import {DatabaseSync} from 'node:sqlite'
 
 const root=fs.mkdtempSync(join(tmpdir(),'shiye-move-'))
 const home=process.env.SHIYE_LIBRARY=join(root,'home')
+process.env.SHIYE_LANG='en'
 const {candidate,location}=await import('../src/storage.mjs')
 function run(action,args={}){
  const result=spawnSync(process.execPath,['--no-warnings',fileURLToPath(new URL('../src/engine.mjs',import.meta.url))],

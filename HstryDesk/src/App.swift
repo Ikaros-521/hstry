@@ -5,8 +5,8 @@ let language:String={
     let env=ProcessInfo.processInfo.environment
     let home=env["SHIYE_LIBRARY"] ?? NSHomeDirectory()+"/Library/Application Support/ShiyeDesk"
     if let data=FileManager.default.contents(atPath:home+"/language.json"),
-       let json=try? JSONSerialization.jsonObject(with:data) as? [String:String],json["lang"]=="zh"{return "zh"}
-    return "en"
+       let json=try? JSONSerialization.jsonObject(with:data) as? [String:String],json["lang"]=="en"{return "en"}
+    return "zh"
 }()
 func L(_ en:String,_ zh:String)->String{language == "zh" ? zh : en}
 

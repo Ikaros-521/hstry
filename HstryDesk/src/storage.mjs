@@ -119,7 +119,7 @@ export function language(update){
  const file=join(home,'language.json')
  let lang
  try{lang=normalize(JSON.parse(fs.readFileSync(file,'utf8')).lang)}catch{}
- if(update===undefined||normalize(update)===lang)return lang||'en'
+ if(update===undefined||normalize(update)===lang)return lang||'zh'
  lang=normalize(update)
  fs.mkdirSync(home,{recursive:true,mode:0o700})
  const tmp=file+'.'+randomUUID()+'.tmp'

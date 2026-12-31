@@ -11,7 +11,7 @@ import {zipFolder} from '../src/windows.mjs'
 function fixture(t){
  const root=fs.mkdtempSync(join(tmpdir(),'shiye-gemini-'))
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
- const env={...process.env,SHIYE_LIBRARY:root,SHIYE_CODEX:join(root,'codex')}
+ const env={...process.env,SHIYE_LANG:'en',SHIYE_LIBRARY:root,SHIYE_CODEX:join(root,'codex')}
  function invoke(action,args={}){
   const result=spawnSync(process.execPath,['--no-warnings',fileURLToPath(new URL('../src/engine.mjs',import.meta.url))],
    {env,encoding:'utf8',input:JSON.stringify({action,...args})})

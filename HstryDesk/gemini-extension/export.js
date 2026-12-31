@@ -1,8 +1,8 @@
 import {syncGemini} from './providers/gemini.js'
 import {collect} from './collect.js'
-// Messages come from _locales and follow the browser's UI language, English by default, until the visitor
-// picks another one here. chrome.i18n only serves the browser locale, so the other catalog is fetched.
-const browser=chrome.i18n.getUILanguage().toLowerCase().startsWith('zh')?'zh_CN':'en'
+// Messages come from _locales and default to 简体中文 unless the browser's UI language is English, until
+// the visitor picks another one here. chrome.i18n only serves the browser locale, so the other catalog is fetched.
+const browser=chrome.i18n.getUILanguage().toLowerCase().startsWith('en')?'en':'zh_CN'
 const catalogs={}
 let lang=localStorage.getItem('lang')||browser
 async function use(code){

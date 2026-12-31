@@ -1,6 +1,10 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {preview,excerpt,highlighter} from '../src/ui/preview.mjs'
+import {setLanguage} from '../src/ui/i18n.mjs'
+
+// These assertions check rendered markup, not localization; pin the English labels.
+setLanguage('en')
 
 test('Pipe tables keep columns, alignment, empty cells, breaks and inline markup',()=>{
  const html=preview([

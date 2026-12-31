@@ -14,7 +14,7 @@ test('portable migration preserves all four tables, previews safely and rolls ba
  const old=join(root,'old'),target=join(root,'new')
  const invoke=(home,action,args={})=>{
   const r=spawnSync(process.execPath,['--no-warnings',fileURLToPath(new URL('../src/engine.mjs',import.meta.url))],
-    {input:JSON.stringify({action,...args}),encoding:'utf8',env:{...process.env,SHIYE_LIBRARY:home,SHIYE_CODEX:join(root,'missing')}})
+    {input:JSON.stringify({action,...args}),encoding:'utf8',env:{...process.env,SHIYE_LANG:'en',SHIYE_LIBRARY:home,SHIYE_CODEX:join(root,'missing')}})
   assert.equal(r.status,0,r.stderr)
   return JSON.parse(r.stdout)
  }

@@ -53,5 +53,5 @@ test('The extension ships matching English and 简体中文 catalogs that cover 
  assert.deepEqual([...used].filter(k=>!(k in en)),[])
  assert.deepEqual(Object.keys(en).filter(k=>!used.has(k)),[])
  assert.equal((await readdir(root+'_locales')).sort().join(),'en,zh_CN')
- assert.match(await readFile(root+'manifest.json','utf8'),/"default_locale": "en"/)
+ assert.match(await readFile(root+'manifest.json','utf8'),/"default_locale": "zh_CN"/)
 })
