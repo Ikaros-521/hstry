@@ -1,6 +1,6 @@
 :root{--ink:#20263a;--soft:#5e677d;--paper:#fff;--rail:#f1f3fb;--line:#e4e7f0;--indigo:#4a4fc9;--light:#e1e5fe;--ghost:#f5f6fb;--focus:#686de5;--gold:#b47004;--ease:cubic-bezier(.18,.76,.2,1);color-scheme:light;font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
 *{box-sizing:border-box}body,h1,h2,h3,p{margin:0}
-body{height:100dvh;display:grid;grid-template-columns:clamp(220px,17.2vw,260px) 1fr;overflow:hidden}
+body{height:100dvh;background:var(--paper);display:grid;grid-template-columns:clamp(220px,17.2vw,260px) 1fr;overflow:hidden}
 ::selection{background:#d9defe;color:#191f42}
 [hidden]{display:none!important}button,input{font:inherit;color:inherit}
 button,.local{display:inline-flex;align-items:center;justify-content:center;gap:9px;border:0;padding:0 14px;min-height:38px;background:transparent;border-radius:9px;font-size:14px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background .14s,color .14s}
@@ -112,7 +112,7 @@ mark{background:#ffeba4;color:#453a13;border-radius:3px}
 .choice+.choice{border-top:1px solid var(--line)}
 .sourceLogo{width:39px;height:39px;display:grid;place-items:center;flex-shrink:0;border-radius:11px}
 .sourceLogo svg{width:25px;height:25px}
-.codex{background:#e5efff}.chatgpt{background:#ddf6ed}.gemini{background:#edf0ff}
+.codex{background:#e5efff}.chatgpt{background:#ddf6ed}.gemini{background:#edf0ff}.zcode{background:#e9e6ff}.workbuddy{background:#dff2ff}
 .choice strong{display:block;font-size:15px;font-weight:600}
 .choice small{display:block;margin-top:4px;color:var(--soft);font-size:13px}
 .choice button{margin-left:auto;min-width:102px;font-size:13px;gap:7px}

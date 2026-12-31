@@ -7,6 +7,10 @@ import {spawnSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import {DatabaseSync} from 'node:sqlite'
 import {archiveId,codexThreadUrl,originalCodexUrl} from '../src/codex-index.mjs'
+import {setLanguage} from '../src/ui/i18n.mjs'
+
+// The error-message assertions below read English labels; pin them regardless of the device default.
+setLanguage('en')
 
 const notes=[
  {role:'user',text:'项目 A\n"改动" & <test>',at:1762000000000},
@@ -19,7 +23,7 @@ function fixture(t){
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
  const folder=join(root,"演示 & 'Project"),id='a'.repeat(32),title='订单系统'
  fs.mkdirSync(folder)
- const env={...process.env,SHIYE_LIBRARY:root,SHIYE_CODEX:join(root,'codex'),CLAUDE_CONFIG_DIR:join(root,'claude')}
+ const env={...process.env,SHIYE_LANG:'en',SHIYE_LIBRARY:root,SHIYE_CODEX:join(root,'codex'),SHIYE_ZCODE:join(root,'no-zcode'),SHIYE_WORKBUDDY:join(root,'no-workbuddy'),CLAUDE_CONFIG_DIR:join(root,'claude')}
  function invoke(action,args={}){
   const r=spawnSync(process.execPath,['--no-warnings',fileURLToPath(new URL('../src/engine.mjs',import.meta.url))],
    {input:JSON.stringify({action,id,folder,...args}),encoding:'utf8',env})

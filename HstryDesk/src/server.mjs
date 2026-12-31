@@ -53,7 +53,7 @@ async function launchSession({cwd,command}){
 }
 const json=(res,data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data))}
 const actions=new Set(['lang','layout','status','list','read','star','auto','sync','existing','import','export','storage','reveal','pick','move','backup','inspect','restore','pickProject','createSession','launchSession','openCodex'])
-const sources=['codex','gemini','chatgpt']
+const sources=['codex','zcode','workbuddy','gemini','chatgpt']
 function call(args){
  const place=location()
  if(place.custom&&!place.available)throw Error(missing)
@@ -86,7 +86,7 @@ async function handle(req,res){
  if(req.method==='GET' && Object.hasOwn(staticFiles,url.pathname)){
   const name=staticFiles[url.pathname]
   let data=ui.get(name)??await readFile(join(base,'ui',name))
-  if(name==='index.html')data=data.toString().replace('<html lang="en">','<html lang="'+htmlLanguage()+'">')
+  if(name==='index.html')data=data.toString().replace(/<html lang="[^"]*">/,'<html lang="'+htmlLanguage()+'">')
   res.writeHead(200,{'Content-Type':types[name.split('.').pop()]+'; charset=utf-8'});res.end(data);return
  }
  if(req.method!=='POST'||req.headers['x-shiye']!==session)return json(res,{error:t('server.auth')},403)

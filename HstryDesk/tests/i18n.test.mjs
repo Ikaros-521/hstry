@@ -21,7 +21,7 @@ test('English and 简体中文 expose the same keys, and every key the code asks
   assert.deepEqual(names(zh[k]),names(v),k)
  }
  const used=new Set(),constants=new Map()
- const files=['ui/app.js','ui/panels.mjs','ui/preview.mjs','server.mjs','engine.mjs','storage.mjs','backup.mjs','native-session.mjs','gemini-transfer.mjs','codex-index.mjs','windows.mjs']
+ const files=['ui/app.js','ui/panels.mjs','ui/preview.mjs','server.mjs','engine.mjs','storage.mjs','backup.mjs','native-session.mjs','gemini-transfer.mjs','codex-index.mjs','zcode-index.mjs','workbuddy-index.mjs','windows.mjs']
  for(const file of files)for(const m of read(file).matchAll(/(?:export )?const (\w+)='([a-z][\w.]*)'/g))constants.set(m[1],m[2])
  // Every key literal inside a t()/notice()/issue() call, including ternary branches and named keys.
  for(const file of files){
@@ -39,9 +39,9 @@ test('English and 简体中文 expose the same keys, and every key the code asks
  // Keys used inside i18n.mjs itself or carried across modules by a variable.
  for(const k of ['codex.indexWarning','guide.export.name','time.unknown'])used.add(k)
  // Keys composed at run time: guide topics, pane names, the static page, and the labels stored in archives.
- for(const topic of ['gemini','chatgpt','codex','export']){
+ for(const topic of ['gemini','chatgpt','codex','zcode','workbuddy','export']){
   for(const suffix of ['title','trouble'])used.add('guide.'+topic+'.'+suffix)
-  for(let i=1;i<=(topic==='codex'?3:4);i++)for(const part of ['t','b'])used.add('guide.'+topic+'.s'+i+part)
+  for(let i=1;i<=(['codex','zcode','workbuddy'].includes(topic)?3:4);i++)for(const part of ['t','b'])used.add('guide.'+topic+'.s'+i+part)
  }
  for(const pane of ['nav','list','reader'])used.add('panels.'+pane)
  for(const m of read('ui/index.html').matchAll(/data-i18n(?:-[a-z]+)?="([^"]+)"/g))used.add(m[1])
@@ -82,12 +82,12 @@ test('The device language persists next to the layout and normalises unknown val
  })
  process.env.SHIYE_LIBRARY=folder
  const {language}=await import('../src/storage.mjs')
- assert.equal(language(),'en')
- assert.equal(language('zh-CN'),'zh')
- assert.deepEqual(JSON.parse(fs.readFileSync(join(folder,'language.json'),'utf8')),{lang:'zh'})
  assert.equal(language(),'zh')
- assert.equal(language('fr'),'en')
+ assert.equal(language('en-US'),'en')
+ assert.deepEqual(JSON.parse(fs.readFileSync(join(folder,'language.json'),'utf8')),{lang:'en'})
  assert.equal(language(),'en')
+ assert.equal(language('fr'),'zh')
+ assert.equal(language(),'zh')
 })
 
 test('The server hands the stored language to the page and to the engine',async t=>{
@@ -104,14 +104,14 @@ test('The server hands the stored language to the page and to the engine',async 
  const [origin,key]=[address[0].split('/#')[0],address[1]]
  const post=(action,body)=>fetch(origin+'/'+action,{method:'POST',headers:{'X-Shiye':key},body:JSON.stringify(body)}).then(r=>r.json())
  const html=async()=>(await fetch(origin+'/')).text()
- assert.match(await html(),/<html lang="en">/)
- assert.match(await html(),/data-i18n="nav\.settings">Data &amp; settings</)
- assert.match(await (await fetch(origin+'/i18n.mjs')).text(),/export function t\(/)
- assert.deepEqual(await post('lang',{lang:'zh'}),{data:{lang:'zh'}})
  assert.match(await html(),/<html lang="zh-CN">/)
- assert.equal(JSON.parse(fs.readFileSync(join(folder,'language.json'),'utf8')).lang,'zh')
- assert.deepEqual(await post('lang',{lang:'xx'}),{data:{lang:'en'}})
+ assert.match(await html(),/data-i18n="nav\.settings">数据与设置</)
+ assert.match(await (await fetch(origin+'/i18n.mjs')).text(),/export function t\(/)
+ assert.deepEqual(await post('lang',{lang:'en'}),{data:{lang:'en'}})
  assert.match(await html(),/<html lang="en">/)
+ assert.equal(JSON.parse(fs.readFileSync(join(folder,'language.json'),'utf8')).lang,'en')
+ assert.deepEqual(await post('lang',{lang:'xx'}),{data:{lang:'zh'}})
+ assert.match(await html(),/<html lang="zh-CN">/)
  // The engine renders user-facing errors in the device language.
  const engine=lang=>JSON.parse(spawnSync(process.execPath,['--no-warnings',join(src,'engine.mjs')],{input:JSON.stringify({action:'read',id:'unknown'}),encoding:'utf8',env:{...process.env,SHIYE_LIBRARY:folder,SHIYE_LANG:lang}}).stdout).error
  assert.equal(engine('en'),'This conversation was removed. Refresh the list.')
